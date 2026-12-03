@@ -1,6 +1,6 @@
 # rigDxf
 
-![preview](examples/dxf/img/preview.png)
+![preview](examples/example-dxf/img/preview.png)
 
 ASCII DXF read/write as **typed 2D POD entities** (paths, arcs, ellipses, splines, text, images, construction lines), with a `ParsedPathDoc` / `CPaths` flatten lane for the plot pipeline. `save` writes the same kinds `loadFile` keeps.
 
@@ -19,7 +19,7 @@ Coverage detail: [docs/dxf-coverage.md](docs/dxf-coverage.md).
 | Path | When | Default |
 |------|------|---------|
 | **Bulge to Arc** | During load | Always - LWPOLYLINE/POLYLINE bulge segments become typed `Arc` entities (straight runs stay `Path`) |
-| **Faceted circle / arc** | `promoteCurves(doc, settings)` only | **Off** (`promoteFacetedCircles` / `promoteFacetedArcs` = false) |
+| **Faceted circle / arc** | `promoteCurves(doc, settings)` only | **Off** (`promoteFacetedCircles` / `promoteFacetedArcs` = false). Whole-path circles/arcs become typed entities; filleted corners inside a polyline become `ArcTo` spans. |
 
 `promoteBulgeArcCircles` / `promoteBulgeArcs` stay on the settings struct; after load they have nothing left to do because bulges are already arcs.
 
@@ -27,11 +27,11 @@ Coverage detail: [docs/dxf-coverage.md](docs/dxf-coverage.md).
 rigkit::dxf::CurvePromotionSettings settings;
 settings.promoteFacetedCircles = true; // opt in - hexagons stay polylines unless you ask
 settings.promoteFacetedArcs = true;
-auto result = rigkit::dxf::promoteCurves(doc, settings);
+auto result = rigkit::dxf::joinAndPromoteCurves(doc, settings); // join LINE chains, then promote
 // result.circlesPromoted, result.arcsPromoted, result.entitiesExamined
 ```
 
-The example’s **Faceted** layer is a 24-gon so **Promote Curves** in the sidebar has something to recover. Shortcut: `P`.
+The example is a **PlotDoc** artboard (`rigVectorUi`): Direct Select shows path anchors / ArcTo endpoints, **Join + Promote** runs join then faceted recovery in one pass, Export DXF writes the edited paths. Typed arcs flatten to `CPath::ArcTo` so curves stay editable.
 
 ## API sketch
 

@@ -76,7 +76,7 @@ A file that is "mostly tables and MTEXT" can load as a few lines and look empty.
 
 ## Write
 
-`save` writes **flat R2000 ASCII**: one ENTITIES section, no BLOCK/INSERT tree, no paper space.
+`save(doc, path, SaveSettings)` writes **flat ASCII** (R12 or R2000): one ENTITIES section, no BLOCK/INSERT tree, no paper space. Prep flags on `SaveSettings` (promote / complement / mirror / scale / merge / hidden layers) run on a copy before write. `exportCurvesAsPolylines` / `exportSplinesAsSplines` choose typed CIRCLE/ARC/SPLINE vs polyline chords.
 
 | Document kind | DXF |
 |---------------|-----|
@@ -88,7 +88,9 @@ A file that is "mostly tables and MTEXT" can load as a few lines and look empty.
 | XLine / Ray | XLINE / RAY |
 | Layer.visible | LAYER off / frozen flags |
 
-`documentFromParsed` rebuilds Paths / Texts / Images from plot IR so File > Export DXF matches what the artboard shows. Typed curves flatten first.
+`flattenToParsed` keeps circular / elliptical arcs as `CPath::ArcTo` (full turns = two half-arcs) so PlotDoc Direct Select can edit endpoints. Splines still sample to `LineTo`. `documentFromParsed` rebuilds Paths / Texts / Images from plot IR so Export DXF matches the artboard; ArcTo strokes write as polylines unless a later typed round-trip is added.
+
+`joinAndPromoteCurves` stitches exploded LINE chains then runs faceted circle/arc recovery - the one-shot PlotDoc / sidebar prep. Whole-path circles/arcs become typed entities; **filleted corners** (faceted runs inside a longer polyline) become `CPath::ArcTo` spans so Direct Select keeps one outline.
 
 ## Not a goal
 

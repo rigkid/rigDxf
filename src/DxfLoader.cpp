@@ -2,6 +2,8 @@
 
 #include <glm/glm.hpp>
 
+#include "PathEllipticArc.h"
+#include "PathFitOps.h"
 #include "PathFlatten.h"
 #include "PrimitiveVertices.h"
 #include "dl_attributes.h"
@@ -662,19 +664,25 @@ Entity xformEntity(const Entity& src, const InsertXform& t) {
 	Entity e = src;
 	switch (e.kind) {
 	case Entity::Kind::Path:
-	case Entity::Kind::Point:
+	case Entity::Kind::Point: {
+		const float rad = t.angleDegrees * kDegToRad;
+		const float ca = std::cos(rad);
+		const float sa = std::sin(rad);
 		for (auto& cmd : e.path.commands) {
 			if (cmd.type == Cmd::CubicTo) {
 				cmd.c1 = xformPoint(t, cmd.c1);
 				cmd.c2 = xformPoint(t, cmd.c2);
 			} else if (cmd.type == Cmd::QuadTo) {
 				cmd.c1 = xformPoint(t, cmd.c1);
+			} else if (cmd.type == Cmd::ArcTo) {
+				path::applyLinear(cmd, ca * t.sx, sa * t.sx, -sa * t.sy, ca * t.sy);
 			}
 			if (cmd.type != Cmd::Close) {
 				cmd.p = xformPoint(t, cmd.p);
 			}
 		}
 		break;
+	}
 	case Entity::Kind::Arc:
 		xformArcAxes(t, e.arc.cx, e.arc.cy, e.arc.rx, e.arc.ry, e.rotationDegrees,
 					 e.arc.startAngleDegrees, e.arc.endAngleDegrees);
@@ -898,6 +906,9 @@ class RigDxfAdapter : public DL_CreationAdapter {
 	}
 
 	void addPolyline(const DL_PolylineData& d) override {
+		if (!m_pendingVertices.empty()) {
+			flushPolyline();
+		}
 		m_polylineClosed = (d.flags & 1) != 0;
 		m_polylineWidthMm = polylineGeomWidthMm(m_reader);
 		m_pendingVertices.clear();
@@ -1039,7 +1050,12 @@ class RigDxfAdapter : public DL_CreationAdapter {
 		flushSpline();
 	}
 
-	void endSequence() override { flushSpline(); }
+	void endSequence() override {
+		if (!m_pendingVertices.empty()) {
+			flushPolyline();
+		}
+		flushSpline();
+	}
 
 	void addXLine(const DL_XLineData& d) override {
 		pushEntity(makeXLineEntity(Entity::Kind::XLine,
@@ -1137,6 +1153,9 @@ class RigDxfAdapter : public DL_CreationAdapter {
 
 	/** @brief Finish deferred work and hand over the layers. */
 	std::vector<Layer> takeLayers() {
+		if (!m_pendingVertices.empty()) {
+			flushPolyline();
+		}
 		flushSpline();
 		flushMText();
 		flushPendingInserts();
@@ -1452,6 +1471,65 @@ void buildDocument(RigDxfAdapter& adapter, Document& out) {
 
 // -------------------- Typed entity to CPath --------------------
 
+glm::vec2 ellipsePoint(float cx, float cy, float rx, float ry, float angleDeg, float rotDeg) {
+	const float a = angleDeg * kDegToRad;
+	const float localX = rx * std::cos(a);
+	const float localY = ry * std::sin(a);
+	if (std::abs(rotDeg) < 1e-6f) {
+		return {cx + localX, cy + localY};
+	}
+	const float r = rotDeg * kDegToRad;
+	const float c = std::cos(r);
+	const float s = std::sin(r);
+	return {cx + c * localX - s * localY, cy + s * localX + c * localY};
+}
+
+/** @brief Append SVG ArcTo slices for a CArc (full turns become two half-arcs). */
+void appendArcCommands(ecs::CPath& path, const ecs::CArc& arc, float rotationDegrees, bool closePie) {
+	const float start = arc.startAngleDegrees;
+	float end = arc.endAngleDegrees;
+	float sweep = end - start;
+	if (std::abs(sweep) < 1e-4f) {
+		return;
+	}
+	if (sweepIsFullTurn(start, end)) {
+		sweep = sweep >= 0.f ? 360.f : -360.f;
+		end = start + sweep;
+	}
+
+	const glm::vec2 p0 = ellipsePoint(arc.cx, arc.cy, arc.rx, arc.ry, start, rotationDegrees);
+	if (path.commands.empty()) {
+		path.commands.push_back({Cmd::MoveTo, p0, {}, {}});
+	} else {
+		path.commands.push_back({Cmd::LineTo, p0, {}, {}});
+	}
+
+	auto emitSlice = [&](float a0, float a1) {
+		const float slice = a1 - a0;
+		if (std::abs(slice) < 1e-4f) {
+			return;
+		}
+		const glm::vec2 p1 = ellipsePoint(arc.cx, arc.cy, arc.rx, arc.ry, a1, rotationDegrees);
+		path.commands.push_back(path::makeArcTo(p1, std::abs(arc.rx), std::abs(arc.ry),
+												rotationDegrees, std::abs(slice) > 180.f, slice > 0.f));
+	};
+
+	// Full turns need two ArcTos (SVG ArcTo cannot close a full ellipse alone).
+	if (std::abs(sweep) >= 359.9f) {
+		const float mid = start + 0.5f * sweep;
+		emitSlice(start, mid);
+		emitSlice(mid, end);
+	} else {
+		emitSlice(start, end);
+	}
+	if (closePie) {
+		path.commands.push_back({Cmd::LineTo, {arc.cx, arc.cy}, {}, {}});
+		path.commands.push_back({Cmd::Close, {}, {}, {}});
+	} else if (std::abs(sweep) >= 359.9f) {
+		path.commands.push_back({Cmd::Close, {}, {}, {}});
+	}
+}
+
 ecs::CPath pathOfEntity(const Entity& entity, float tolMm) {
 	if (entity.kind == Entity::Kind::Path) {
 		return entity.path;
@@ -1462,37 +1540,27 @@ ecs::CPath pathOfEntity(const Entity& entity, float tolMm) {
 		return {};
 	}
 
-	std::vector<glm::vec2> pts;
-	bool close = false;
 	if (entity.kind == Entity::Kind::Arc) {
-		pts = arcPolyline(entity.arc, entity.rotationDegrees, tolMm);
-		close = entity.arc.pie ||
-				sweepIsFullTurn(entity.arc.startAngleDegrees, entity.arc.endAngleDegrees);
-	} else if (entity.kind == Entity::Kind::Ellipse) {
-		pts = arcPolyline(fullTurnOf(entity.ellipse), entity.rotationDegrees, tolMm);
-		close = true;
-	} else {
-		pts = splinePolyline(entity.spline, tolMm);
-		close = entity.spline.closed;
+		ecs::CPath path;
+		appendArcCommands(path, entity.arc, entity.rotationDegrees, entity.arc.pie);
+		return path;
 	}
+	if (entity.kind == Entity::Kind::Ellipse) {
+		ecs::CPath path;
+		appendArcCommands(path, fullTurnOf(entity.ellipse), entity.rotationDegrees, false);
+		return path;
+	}
+
+	const float sampleTol = std::min(tolMm > 0.f ? tolMm * 0.5f : 0.05f, 0.05f);
+	auto pts = splinePolyline(entity.spline, sampleTol);
 	if (pts.size() < 2) {
 		return {};
 	}
-
-	ecs::CPath path;
-	path.commands.reserve(pts.size() + 1);
-	path.commands.push_back({Cmd::MoveTo, pts.front(), {}, {}});
-	std::size_t last = pts.size();
-	if (close && glm::distance(pts.front(), pts.back()) < 1e-6f) {
-		--last;
-	}
-	for (std::size_t i = 1; i < last; ++i) {
-		path.commands.push_back({Cmd::LineTo, pts[i], {}, {}});
-	}
-	if (close) {
-		path.commands.push_back({Cmd::Close, {}, {}, {}});
-	}
-	return path;
+	pathEdit::CurveFitOptions fitOpts;
+	fitOpts.tolMm = tolMm > 0.f ? tolMm : 0.1f;
+	fitOpts.cornerAngleDeg = 35.f;
+	fitOpts.preferArcs = false;
+	return pathEdit::fitPolylineToPath(pts, entity.spline.closed, fitOpts);
 }
 
 // -------------------- Curve promotion helpers --------------------
@@ -1527,34 +1595,239 @@ bool polylineAnchors(const ecs::CPath& path, std::vector<glm::vec2>& out, bool& 
 	return out.size() >= 2;
 }
 
+/**
+ * @brief Centered algebraic circle fit (Kasa) - centroid fit fails for open arc fillets.
+ * @details Subtracting the point mean before solving keeps precision for drawings far from (0,0).
+ * @return false when the span is degenerate or the radial error exceeds @p maxRelativeError.
+ */
 bool fitCircle(const std::vector<glm::vec2>& pts, float maxRelativeError, glm::vec2& center,
 			   float& radius) {
-	glm::vec2 mean{0.f, 0.f};
-	for (const auto& p : pts) {
-		mean += p;
-	}
-	mean /= static_cast<float>(pts.size());
-
-	float avgR = 0.f;
-	for (const auto& p : pts) {
-		avgR += glm::distance(p, mean);
-	}
-	avgR /= static_cast<float>(pts.size());
-	if (avgR <= 1e-4f) {
+	if (pts.size() < 3) {
 		return false;
 	}
 
-	float maxErr = 0.f;
+	const double n = static_cast<double>(pts.size());
+	double mx = 0.0;
+	double my = 0.0;
 	for (const auto& p : pts) {
-		maxErr = std::max(maxErr, std::abs(glm::distance(p, mean) - avgR));
+		mx += static_cast<double>(p.x);
+		my += static_cast<double>(p.y);
 	}
-	if (maxErr / avgR > maxRelativeError && maxErr > 0.1f) {
+	mx /= n;
+	my /= n;
+
+	double sumX = 0.0;
+	double sumY = 0.0;
+	double sumX2 = 0.0;
+	double sumY2 = 0.0;
+	double sumXY = 0.0;
+	double sumX3 = 0.0;
+	double sumY3 = 0.0;
+	double sumX2Y = 0.0;
+	double sumXY2 = 0.0;
+	for (const auto& p : pts) {
+		const double x = static_cast<double>(p.x) - mx;
+		const double y = static_cast<double>(p.y) - my;
+		const double x2 = x * x;
+		const double y2 = y * y;
+		sumX += x;
+		sumY += y;
+		sumX2 += x2;
+		sumY2 += y2;
+		sumXY += x * y;
+		sumX3 += x2 * x;
+		sumY3 += y2 * y;
+		sumX2Y += x2 * y;
+		sumXY2 += x * y2;
+	}
+
+	// | sumX2  sumXY  sumX |   | D |   | -(sumX3 + sumXY2) |
+	// | sumXY  sumY2  sumY | * | E | = | -(sumX2Y + sumY3) |
+	// | sumX   sumY   n    |   | F |   | -(sumX2 + sumY2)  |
+	const double a11 = sumX2;
+	const double a12 = sumXY;
+	const double a13 = sumX;
+	const double a21 = sumXY;
+	const double a22 = sumY2;
+	const double a23 = sumY;
+	const double a31 = sumX;
+	const double a32 = sumY;
+	const double a33 = n;
+	const double b1 = -(sumX3 + sumXY2);
+	const double b2 = -(sumX2Y + sumY3);
+	const double b3 = -(sumX2 + sumY2);
+
+	const double det =
+		a11 * (a22 * a33 - a23 * a32) - a12 * (a21 * a33 - a23 * a31) + a13 * (a21 * a32 - a22 * a31);
+	if (std::abs(det) < 1e-12) {
+		return false;
+	}
+	const double detD =
+		b1 * (a22 * a33 - a23 * a32) - a12 * (b2 * a33 - a23 * b3) + a13 * (b2 * a32 - a22 * b3);
+	const double detE =
+		a11 * (b2 * a33 - a23 * b3) - b1 * (a21 * a33 - a23 * a31) + a13 * (a21 * b3 - b2 * a31);
+	const double detF =
+		a11 * (a22 * b3 - b2 * a32) - a12 * (a21 * b3 - b2 * a31) + b1 * (a21 * a32 - a22 * a31);
+	const double D = detD / det;
+	const double E = detE / det;
+	const double F = detF / det;
+
+	const double dcx = -0.5 * D;
+	const double dcy = -0.5 * E;
+	const double r2 = dcx * dcx + dcy * dcy - F;
+	if (!(r2 > 1e-8) || !std::isfinite(r2)) {
+		return false;
+	}
+	const double r = std::sqrt(r2);
+	if (r <= 1e-4 || !std::isfinite(r)) {
+		return false;
+	}
+	const double cx = mx + dcx;
+	const double cy = my + dcy;
+
+	double maxErr = 0.0;
+	for (const auto& p : pts) {
+		const double dx = static_cast<double>(p.x) - cx;
+		const double dy = static_cast<double>(p.y) - cy;
+		maxErr = std::max(maxErr, std::abs(std::sqrt(dx * dx + dy * dy) - r));
+	}
+	if (maxErr > r * static_cast<double>(maxRelativeError)) {
 		return false;
 	}
 
-	center = mean;
-	radius = avgR;
+	center = {static_cast<float>(cx), static_cast<float>(cy)};
+	radius = static_cast<float>(r);
 	return true;
+}
+
+/** @brief Scale-invariant signed turn angle (radians) at @p b for a-b-c. */
+float signedTurnRad(const glm::vec2& a, const glm::vec2& b, const glm::vec2& c) {
+	const glm::vec2 u = b - a;
+	const glm::vec2 v = c - b;
+	const float lu = glm::length(u);
+	const float lv = glm::length(v);
+	if (lu < 1e-6f || lv < 1e-6f) {
+		return 0.f;
+	}
+	const glm::vec2 un = u / lu;
+	const glm::vec2 vn = v / lv;
+	const float cross = un.x * vn.y - un.y * vn.x;
+	const float dot = std::clamp(glm::dot(un, vn), -1.f, 1.f);
+	return std::atan2(cross, dot);
+}
+
+/**
+ * @brief True when pts[i0..i1] is a genuine circular arc (not corners or a straight).
+ * @details Rejects sharp interior corners (> 45 deg), sign reversals, large angular jumps,
+ * and near-straights so polygon corners (like small glyph bars) never become giant arcs.
+ */
+bool spanIsFacetedArc(const std::vector<glm::vec2>& pts, std::size_t i0, std::size_t i1,
+					  float maxRelativeError, glm::vec2& center, float& radius, float& sweepDeg) {
+	if (i1 < i0 + 3 || i1 >= pts.size()) {
+		return false;
+	}
+
+	constexpr float kMaxCornerRad = 45.f * kDegToRad;
+	constexpr float kNoiseRad = 2.f * kDegToRad;
+	float sign = 0.f;
+	for (std::size_t i = i0 + 1; i < i1; ++i) {
+		const float t = signedTurnRad(pts[i - 1], pts[i], pts[i + 1]);
+		if (std::abs(t) > kMaxCornerRad) {
+			return false;
+		}
+		if (std::abs(t) > kNoiseRad) {
+			if (sign == 0.f) {
+				sign = t > 0.f ? 1.f : -1.f;
+			} else if (t * sign < 0.f) {
+				return false;
+			}
+		}
+	}
+	if (sign == 0.f) {
+		return false;
+	}
+
+	std::vector<glm::vec2> span(pts.begin() + static_cast<std::ptrdiff_t>(i0),
+							   pts.begin() + static_cast<std::ptrdiff_t>(i1) + 1);
+	if (!fitCircle(span, maxRelativeError, center, radius)) {
+		return false;
+	}
+
+	// Reject near-straights: chord error tiny vs length, or radius huge vs chord.
+	const float chord = glm::distance(pts[i0], pts[i1]);
+	if (chord <= 1e-4f || radius > 50.f * chord) {
+		return false;
+	}
+	float maxChordErr = 0.f;
+	const glm::vec2 dir = (pts[i1] - pts[i0]) / chord;
+	for (std::size_t i = i0 + 1; i < i1; ++i) {
+		const glm::vec2 w = pts[i] - pts[i0];
+		const float lat = std::abs(w.x * dir.y - w.y * dir.x);
+		maxChordErr = std::max(maxChordErr, lat);
+	}
+	if (maxChordErr < std::max(0.02f, 0.015f * chord)) {
+		return false;
+	}
+
+	// Every chord step around the fitted center must advance monotonically by <= 45 deg.
+	float totalSweep = 0.f;
+	float prevAngle = std::atan2(span[0].y - center.y, span[0].x - center.x) * kRadToDeg;
+	for (std::size_t i = 1; i < span.size(); ++i) {
+		const float a = std::atan2(span[i].y - center.y, span[i].x - center.x) * kRadToDeg;
+		float step = a - prevAngle;
+		while (step > 180.f) {
+			step -= 360.f;
+		}
+		while (step <= -180.f) {
+			step += 360.f;
+		}
+		if (step * sign <= 0.f || std::abs(step) > 45.f) {
+			return false;
+		}
+		totalSweep += step;
+		prevAngle = a;
+	}
+	sweepDeg = totalSweep;
+	if (std::abs(sweepDeg) < 8.f || std::abs(sweepDeg) > 350.f) {
+		return false;
+	}
+	return true;
+}
+
+/**
+ * @brief Replace faceted arc and spline runs inside a Path with ArcTo / CubicTo commands.
+ * @details Delegates to shared PathFitOps with circular arc preference, so true fillets
+ * recover exact ArcTo and non-circular faceted curves (ellipses/splines) recover CubicTo.
+ * @return Number of curve commands introduced.
+ */
+int promoteArcSpansInPath(ecs::CPath& path, const CurvePromotionSettings& settings) {
+	(void)settings;
+	auto countCurves = [](const ecs::CPath& p) {
+		int n = 0;
+		for (const auto& cmd : p.commands) {
+			if (cmd.type == Cmd::ArcTo || cmd.type == Cmd::CubicTo || cmd.type == Cmd::QuadTo) {
+				++n;
+			}
+		}
+		return n;
+	};
+	const int curvesBefore = countCurves(path);
+	pathEdit::CurveFitOptions fitOpts;
+	fitOpts.tolMm = 0.05f;
+	fitOpts.cornerAngleDeg = 35.f;
+	fitOpts.preferArcs = true;
+	fitOpts.refitExistingCurves = false;
+	ecs::CPath fitted = pathEdit::fitPathToCurves(path, fitOpts);
+	if (fitted.commands.size() < 2) {
+		return 0;
+	}
+	const int curvesAfter = countCurves(fitted);
+	const bool shrank = fitted.commands.size() < path.commands.size();
+	if (!shrank && curvesAfter <= curvesBefore) {
+		return 0;
+	}
+	path = std::move(fitted);
+	return std::max(0, curvesAfter - curvesBefore);
 }
 
 bool edgesAreEven(const std::vector<glm::vec2>& pts, float maxVariance) {
@@ -1588,6 +1861,14 @@ void writeArcOrEllipse(DL_Dxf& dxf, DL_WriterA& dw, const DL_Attributes& attrib,
 	// geometry read the other way round.
 	if (endDegrees < startDegrees) {
 		std::swap(startDegrees, endDegrees);
+	}
+	while (startDegrees < 0.f) {
+		startDegrees += 360.f;
+		endDegrees += 360.f;
+	}
+	while (startDegrees >= 360.f) {
+		startDegrees -= 360.f;
+		endDegrees -= 360.f;
 	}
 	if (endDegrees - startDegrees > 360.f) {
 		endDegrees = startDegrees + 360.f;
@@ -1703,8 +1984,388 @@ struct PendingImageWrite {
 	DL_ImageData data{"", 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 50, 50, 0};
 };
 
+struct WriteFlags {
+	bool flattenCurves = false;
+	bool flattenSplines = false;
+	bool isR12 = false;
+};
+
+struct PathExportSeg {
+	enum class Kind : uint8_t { Line, CircularArc, EllipticArc, Cubic } kind = Kind::Line;
+	glm::vec2 p0{0.f, 0.f};
+	glm::vec2 p1{0.f, 0.f};
+	glm::vec2 c1{0.f, 0.f};
+	glm::vec2 c2{0.f, 0.f};
+	path::ArcCenter arc;
+};
+
+/// Emit a contiguous run of straight segments and circular arcs as LINE / ARC / CIRCLE / bulge LWPOLYLINE.
+void writeBulgeRun(DL_Dxf& dxf, DL_WriterA& dw, const DL_Attributes& attrib,
+				   const std::vector<PathExportSeg>& segs, bool closed) {
+	if (segs.empty()) {
+		return;
+	}
+	if (!closed && segs.size() == 1) {
+		const auto& s = segs[0];
+		if (s.kind == PathExportSeg::Kind::Line) {
+			dxf.writeLine(dw, DL_LineData(s.p0.x, s.p0.y, 0.0, s.p1.x, s.p1.y, 0.0), attrib);
+			return;
+		}
+		if (s.kind == PathExportSeg::Kind::CircularArc) {
+			const float startDeg = (s.arc.phi + s.arc.theta1) * kRadToDeg;
+			const float endDeg = (s.arc.phi + s.arc.theta1 + s.arc.dTheta) * kRadToDeg;
+			writeArcOrEllipse(dxf, dw, attrib, s.arc.center.x, s.arc.center.y, s.arc.rx, s.arc.ry,
+							  0.f, startDeg, endDeg);
+			return;
+		}
+	}
+	if (closed && segs.size() == 2 && segs[0].kind == PathExportSeg::Kind::CircularArc &&
+		segs[1].kind == PathExportSeg::Kind::CircularArc) {
+		const auto& a = segs[0].arc;
+		const auto& b = segs[1].arc;
+		const float rRef = std::max(a.rx, b.rx);
+		const float sweepDeg = std::abs(a.dTheta + b.dTheta) * kRadToDeg;
+		if (rRef > 1e-4f && glm::distance(a.center, b.center) <= 1e-3f * rRef &&
+			std::abs(a.rx - b.rx) <= 1e-3f * rRef && sweepDeg >= 359.f && sweepDeg <= 361.f) {
+			dxf.writeCircle(dw, DL_CircleData(a.center.x, a.center.y, 0.0, a.rx), attrib);
+			return;
+		}
+	}
+
+	std::vector<BulgeVertex> verts;
+	verts.reserve(segs.size() + 2);
+	constexpr float kMaxSingleBulgeRad = 350.f * kDegToRad;
+	for (const auto& s : segs) {
+		if (s.kind == PathExportSeg::Kind::Line) {
+			verts.push_back({s.p0, 0.0});
+		} else {
+			if (std::abs(s.arc.dTheta) > kMaxSingleBulgeRad) {
+				const float half = 0.5f * s.arc.dTheta;
+				const float midAngle = s.arc.phi + s.arc.theta1 + half;
+				const glm::vec2 midPt{s.arc.center.x + s.arc.rx * std::cos(midAngle),
+									  s.arc.center.y + s.arc.ry * std::sin(midAngle)};
+				const double halfBulge = std::tan(static_cast<double>(half) * 0.25);
+				verts.push_back({s.p0, halfBulge});
+				verts.push_back({midPt, halfBulge});
+			} else {
+				const double bulge = std::tan(static_cast<double>(s.arc.dTheta) * 0.25);
+				verts.push_back({s.p0, bulge});
+			}
+		}
+	}
+	if (!closed) {
+		verts.push_back({segs.back().p1, 0.0});
+	}
+	if (verts.size() < 2) {
+		return;
+	}
+	dxf.writePolyline(dw, DL_PolylineData(static_cast<int>(verts.size()), 0, 0, closed ? 1 : 0),
+					  attrib);
+	for (const auto& v : verts) {
+		dxf.writeVertex(dw, DL_VertexData(v.pos.x, v.pos.y, 0.0, v.bulge));
+	}
+	dxf.writePolylineEnd(dw);
+}
+
+/// Emit a contiguous chain of cubic Beziers as one exact clamped degree-3 SPLINE (or polyline if flattened).
+void writeCubicRun(DL_Dxf& dxf, DL_WriterA& dw, const DL_Attributes& attrib,
+				   const std::vector<PathExportSeg>& segs, bool closed, const WriteFlags& flags) {
+	if (segs.empty()) {
+		return;
+	}
+	if (flags.flattenSplines) {
+		ecs::CPath tmp;
+		tmp.commands.push_back({Cmd::MoveTo, segs[0].p0, {}, {}});
+		for (const auto& s : segs) {
+			tmp.commands.push_back({Cmd::CubicTo, s.p1, s.c1, s.c2});
+		}
+		if (closed) {
+			tmp.commands.push_back({Cmd::Close, {}, {}, {}});
+		}
+		Entity fallback;
+		fallback.kind = Entity::Kind::Path;
+		fallback.path = std::move(tmp);
+		writeContours(dxf, dw, fallback, attrib);
+		return;
+	}
+
+	ecs::CSpline spline;
+	spline.degree = 3;
+	spline.closed = closed;
+	const int k = static_cast<int>(segs.size());
+	spline.controlPoints.reserve(static_cast<std::size_t>(3 * k + 1));
+	spline.controlPoints.push_back(segs[0].p0);
+	for (const auto& s : segs) {
+		spline.controlPoints.push_back(s.c1);
+		spline.controlPoints.push_back(s.c2);
+		spline.controlPoints.push_back(s.p1);
+	}
+	spline.knots.reserve(static_cast<std::size_t>(3 * k + 5));
+	for (int i = 0; i < 4; ++i) {
+		spline.knots.push_back(0.f);
+	}
+	for (int j = 1; j < k; ++j) {
+		const float kv = static_cast<float>(j);
+		spline.knots.push_back(kv);
+		spline.knots.push_back(kv);
+		spline.knots.push_back(kv);
+	}
+	for (int i = 0; i < 4; ++i) {
+		spline.knots.push_back(static_cast<float>(k));
+	}
+	writeSplineEntity(dxf, dw, spline, attrib);
+}
+
+void writeEllipticSeg(DL_Dxf& dxf, DL_WriterA& dw, const DL_Attributes& attrib,
+					  const PathExportSeg& s, const WriteFlags& flags) {
+	if (flags.isR12) {
+		ecs::CPath tmp;
+		tmp.commands.push_back({Cmd::MoveTo, s.p0, {}, {}});
+		path::EllipticArc ea;
+		ea.start = s.p0;
+		ea.end = s.p1;
+		ea.rx = s.arc.rx;
+		ea.ry = s.arc.ry;
+		ea.xRotDeg = s.arc.phi * kRadToDeg;
+		ea.largeArc = std::abs(s.arc.dTheta) > kPi;
+		ea.sweep = s.arc.dTheta > 0.f;
+		std::vector<glm::vec2> pts;
+		pts.push_back(s.p0);
+		path::flatten(ea, kExportTolerance, pts);
+		for (std::size_t i = 1; i < pts.size(); ++i) {
+			tmp.commands.push_back({Cmd::LineTo, pts[i], {}, {}});
+		}
+		Entity fallback;
+		fallback.kind = Entity::Kind::Path;
+		fallback.path = std::move(tmp);
+		writeContours(dxf, dw, fallback, attrib);
+		return;
+	}
+	writeArcOrEllipse(dxf, dw, attrib, s.arc.center.x, s.arc.center.y, s.arc.rx, s.arc.ry,
+					  s.arc.phi * kRadToDeg, s.arc.theta1 * kRadToDeg,
+					  (s.arc.theta1 + s.arc.dTheta) * kRadToDeg);
+}
+
+/// Write a CPath preserving native DXF curves (LINE, ARC, CIRCLE, ELLIPSE, bulge LWPOLYLINE, SPLINE).
+void writePathEntity(DL_Dxf& dxf, DL_WriterA& dw, const ecs::CPath& path,
+					 const DL_Attributes& attrib, const WriteFlags& flags) {
+	struct Contour {
+		std::vector<PathExportSeg> segs;
+		bool closed = false;
+	};
+	std::vector<Contour> contours;
+	Contour curContour;
+	glm::vec2 start{0.f, 0.f};
+	glm::vec2 cur{0.f, 0.f};
+	bool haveCur = false;
+
+	auto finishContour = [&]() {
+		if (!curContour.segs.empty()) {
+			if (!curContour.closed && curContour.segs.size() >= 2 &&
+				glm::distance(curContour.segs.front().p0, curContour.segs.back().p1) <= 1e-5f) {
+				curContour.closed = true;
+			}
+			contours.push_back(std::move(curContour));
+		}
+		curContour = {};
+	};
+
+	for (const auto& cmd : path.commands) {
+		switch (cmd.type) {
+		case Cmd::MoveTo:
+			finishContour();
+			start = cmd.p;
+			cur = cmd.p;
+			haveCur = true;
+			break;
+		case Cmd::LineTo:
+			if (!haveCur) {
+				start = cmd.p;
+				cur = cmd.p;
+				haveCur = true;
+				break;
+			}
+			if (glm::distance(cur, cmd.p) > 1e-6f) {
+				PathExportSeg s;
+				s.kind = PathExportSeg::Kind::Line;
+				s.p0 = cur;
+				s.p1 = cmd.p;
+				curContour.segs.push_back(s);
+			}
+			cur = cmd.p;
+			break;
+		case Cmd::CubicTo:
+			if (!haveCur) {
+				start = cmd.p;
+				cur = cmd.p;
+				haveCur = true;
+				break;
+			}
+			{
+				PathExportSeg s;
+				s.kind = PathExportSeg::Kind::Cubic;
+				s.p0 = cur;
+				s.c1 = cmd.c1;
+				s.c2 = cmd.c2;
+				s.p1 = cmd.p;
+				curContour.segs.push_back(s);
+				cur = cmd.p;
+			}
+			break;
+		case Cmd::QuadTo:
+			if (!haveCur) {
+				start = cmd.p;
+				cur = cmd.p;
+				haveCur = true;
+				break;
+			}
+			{
+				// Degree elevation from quadratic to cubic is mathematically exact.
+				PathExportSeg s;
+				s.kind = PathExportSeg::Kind::Cubic;
+				s.p0 = cur;
+				s.c1 = cur + (2.f / 3.f) * (cmd.c1 - cur);
+				s.c2 = cmd.p + (2.f / 3.f) * (cmd.c1 - cmd.p);
+				s.p1 = cmd.p;
+				curContour.segs.push_back(s);
+				cur = cmd.p;
+			}
+			break;
+		case Cmd::ArcTo:
+			if (!haveCur) {
+				start = cmd.p;
+				cur = cmd.p;
+				haveCur = true;
+				break;
+			}
+			{
+				const path::ArcCenter c = path::toCenter(path::fromCommand(cur, cmd));
+				if (!c.ok) {
+					if (glm::distance(cur, cmd.p) > 1e-6f) {
+						PathExportSeg s;
+						s.kind = PathExportSeg::Kind::Line;
+						s.p0 = cur;
+						s.p1 = cmd.p;
+						curContour.segs.push_back(s);
+					}
+				} else {
+					PathExportSeg s;
+					const bool circular = std::abs(c.rx - c.ry) <= 1e-4f * std::max(c.rx, c.ry);
+					s.kind = circular ? PathExportSeg::Kind::CircularArc
+									  : PathExportSeg::Kind::EllipticArc;
+					s.p0 = cur;
+					s.p1 = cmd.p;
+					s.arc = c;
+					curContour.segs.push_back(s);
+				}
+				cur = cmd.p;
+			}
+			break;
+		case Cmd::Close:
+			if (haveCur) {
+				if (glm::distance(cur, start) > 1e-5f) {
+					PathExportSeg s;
+					s.kind = PathExportSeg::Kind::Line;
+					s.p0 = cur;
+					s.p1 = start;
+					curContour.segs.push_back(s);
+				}
+				curContour.closed = true;
+				cur = start;
+			}
+			break;
+		}
+	}
+	finishContour();
+
+	auto bucketOf = [](PathExportSeg::Kind k) -> int {
+		if (k == PathExportSeg::Kind::Line || k == PathExportSeg::Kind::CircularArc) {
+			return 0;
+		}
+		if (k == PathExportSeg::Kind::Cubic) {
+			return 1;
+		}
+		return 2;
+	};
+
+	for (auto& contour : contours) {
+		auto& segs = contour.segs;
+		// Full ellipse made of two elliptic half-arcs.
+		if (contour.closed && !flags.isR12 && segs.size() == 2 &&
+			segs[0].kind == PathExportSeg::Kind::EllipticArc &&
+			segs[1].kind == PathExportSeg::Kind::EllipticArc) {
+			const auto& a = segs[0].arc;
+			const auto& b = segs[1].arc;
+			const float rRef = std::max({a.rx, a.ry, b.rx, b.ry});
+			const float sweepDeg = std::abs(a.dTheta + b.dTheta) * kRadToDeg;
+			if (rRef > 1e-4f && glm::distance(a.center, b.center) <= 1e-3f * rRef &&
+				std::abs(a.rx - b.rx) <= 1e-3f * rRef && std::abs(a.ry - b.ry) <= 1e-3f * rRef &&
+				std::abs(a.phi - b.phi) <= 1e-3f && sweepDeg >= 359.f && sweepDeg <= 361.f) {
+				writeArcOrEllipse(dxf, dw, attrib, a.center.x, a.center.y, a.rx, a.ry,
+								  a.phi * kRadToDeg, 0.f, 360.f);
+				continue;
+			}
+		}
+
+		bool allPoly = true;
+		bool allCubic = true;
+		for (const auto& s : segs) {
+			const int b = bucketOf(s.kind);
+			if (b != 0) {
+				allPoly = false;
+			}
+			if (b != 1) {
+				allCubic = false;
+			}
+		}
+		if (allPoly) {
+			writeBulgeRun(dxf, dw, attrib, segs, contour.closed);
+			continue;
+		}
+		if (allCubic) {
+			writeCubicRun(dxf, dw, attrib, segs, contour.closed, flags);
+			continue;
+		}
+
+		// Mixed contour: rotate closed loops to a bucket boundary so runs do not split across the seam.
+		if (contour.closed && segs.size() > 1 &&
+			bucketOf(segs.front().kind) == bucketOf(segs.back().kind)) {
+			const int seamBucket = bucketOf(segs.front().kind);
+			for (std::size_t i = 1; i < segs.size(); ++i) {
+				if (bucketOf(segs[i].kind) != seamBucket) {
+					std::rotate(segs.begin(), segs.begin() + static_cast<std::ptrdiff_t>(i),
+								segs.end());
+					break;
+				}
+			}
+		}
+
+		std::size_t i = 0;
+		while (i < segs.size()) {
+			const int b = bucketOf(segs[i].kind);
+			if (b == 2) {
+				writeEllipticSeg(dxf, dw, attrib, segs[i], flags);
+				++i;
+				continue;
+			}
+			std::size_t j = i + 1;
+			while (j < segs.size() && bucketOf(segs[j].kind) == b) {
+				++j;
+			}
+			std::vector<PathExportSeg> run(segs.begin() + static_cast<std::ptrdiff_t>(i),
+										   segs.begin() + static_cast<std::ptrdiff_t>(j));
+			if (b == 0) {
+				writeBulgeRun(dxf, dw, attrib, run, false);
+			} else {
+				writeCubicRun(dxf, dw, attrib, run, false, flags);
+			}
+			i = j;
+		}
+	}
+}
+
 void writeEntity(DL_Dxf& dxf, DL_WriterA& dw, const Entity& entity, const DL_Attributes& attrib,
-				 std::vector<PendingImageWrite>& images) {
+				 std::vector<PendingImageWrite>& images, const WriteFlags& flags) {
 	if (entity.filled && entity.kind != Entity::Kind::Text && entity.kind != Entity::Kind::Image) {
 		if (writeFilledHatch(dxf, dw, entity, attrib)) {
 			return;
@@ -1719,11 +2380,17 @@ void writeEntity(DL_Dxf& dxf, DL_WriterA& dw, const Entity& entity, const DL_Att
 		return;
 	}
 	case Entity::Kind::Arc:
+		if (flags.flattenCurves) {
+			break;
+		}
 		writeArcOrEllipse(dxf, dw, attrib, entity.arc.cx, entity.arc.cy, entity.arc.rx,
 						  entity.arc.ry, entity.rotationDegrees, entity.arc.startAngleDegrees,
 						  entity.arc.endAngleDegrees);
 		return;
 	case Entity::Kind::Ellipse: {
+		if (flags.flattenCurves) {
+			break;
+		}
 		const auto& el = entity.ellipse;
 		if (el.rx <= 0.f || el.ry <= 0.f) {
 			return;
@@ -1737,6 +2404,9 @@ void writeEntity(DL_Dxf& dxf, DL_WriterA& dw, const Entity& entity, const DL_Att
 		return;
 	}
 	case Entity::Kind::Spline:
+		if (flags.flattenSplines) {
+			break;
+		}
 		if (writeSplineEntity(dxf, dw, entity.spline, attrib)) {
 			return;
 		}
@@ -1774,14 +2444,11 @@ void writeEntity(DL_Dxf& dxf, DL_WriterA& dw, const Entity& entity, const DL_Att
 					 attrib);
 		return;
 	case Entity::Kind::Path: {
-		const auto& cmds = entity.path.commands;
-		if (cmds.size() == 2 && cmds[0].type == Cmd::MoveTo && cmds[1].type == Cmd::LineTo) {
-			dxf.writeLine(dw,
-						  DL_LineData(cmds[0].p.x, cmds[0].p.y, 0.0, cmds[1].p.x, cmds[1].p.y, 0.0),
-						  attrib);
-			return;
+		if (flags.flattenCurves) {
+			break;
 		}
-		break;
+		writePathEntity(dxf, dw, entity.path, attrib, flags);
+		return;
 	}
 	}
 	writeContours(dxf, dw, entity, attrib);
@@ -1790,6 +2457,10 @@ void writeEntity(DL_Dxf& dxf, DL_WriterA& dw, const Entity& entity, const DL_Att
 } // namespace
 
 // -------------------- Public API --------------------
+
+std::vector<std::vector<glm::vec2>> polylinesOf(const Entity& entity, float tolUnits) {
+	return contoursOfEntity(entity, tolUnits);
+}
 
 glm::vec4 aciToColor(int aci) {
 	const int index = aci < 0 ? -aci : aci;
@@ -2079,6 +2750,100 @@ void translate(Document& doc, const glm::vec2& delta) {
 	recomputeBounds(doc);
 }
 
+/// Uniform scale about the origin (1:1 lock leaves geometry unchanged).
+void scaleUniform(Document& doc, float scale) {
+	if (std::fabs(scale - 1.f) < 1e-8f) {
+		return;
+	}
+	if (std::fabs(scale) < 1e-12f) {
+		return;
+	}
+	for (auto& layer : doc.layers) {
+		for (auto& entity : layer.entities) {
+			switch (entity.kind) {
+			case Entity::Kind::Path:
+			case Entity::Kind::Point:
+				for (auto& cmd : entity.path.commands) {
+					if (cmd.type == Cmd::CubicTo) {
+						cmd.c1 *= scale;
+						cmd.c2 *= scale;
+					} else if (cmd.type == Cmd::QuadTo) {
+						cmd.c1 *= scale;
+					}
+					if (cmd.type != Cmd::Close) {
+						cmd.p *= scale;
+					}
+				}
+				entity.strokeWidthMm *= std::abs(scale);
+				break;
+			case Entity::Kind::Arc:
+				entity.arc.cx *= scale;
+				entity.arc.cy *= scale;
+				entity.arc.rx *= scale;
+				entity.arc.ry *= scale;
+				entity.strokeWidthMm *= std::abs(scale);
+				break;
+			case Entity::Kind::Ellipse:
+				entity.ellipse.cx *= scale;
+				entity.ellipse.cy *= scale;
+				entity.ellipse.rx *= scale;
+				entity.ellipse.ry *= scale;
+				entity.strokeWidthMm *= std::abs(scale);
+				break;
+			case Entity::Kind::Spline:
+				for (auto& p : entity.spline.controlPoints) {
+					p *= scale;
+				}
+				for (auto& p : entity.spline.fitPoints) {
+					p *= scale;
+				}
+				entity.strokeWidthMm *= std::abs(scale);
+				break;
+			case Entity::Kind::Text:
+				entity.text.baseline *= scale;
+				entity.text.size *= std::abs(scale);
+				break;
+			case Entity::Kind::Image:
+				entity.image.pos *= scale;
+				entity.image.size *= std::abs(scale);
+				break;
+			case Entity::Kind::XLine:
+			case Entity::Kind::Ray:
+				entity.xlineOrigin *= scale;
+				break;
+			}
+		}
+	}
+	recomputeBounds(doc);
+}
+
+Document prepareForSave(const Document& doc, const SaveSettings& settings) {
+	Document out = doc;
+	if (settings.mirrorY) {
+		flipY(out);
+	}
+	if (settings.complementArcs) {
+		complementArcs(out);
+	}
+	if (settings.promoteFacetedCircles || settings.promoteFacetedArcs) {
+		CurvePromotionSettings promote;
+		promote.promoteFacetedCircles = settings.promoteFacetedCircles;
+		promote.promoteFacetedArcs = settings.promoteFacetedArcs;
+		promoteCurves(out, promote);
+	}
+	if (settings.mergeEndpoints) {
+		joinConnectedPaths(out, settings.mergeTolMm);
+	}
+	scaleUniform(out, settings.scale);
+	if (!settings.exportHiddenLayers) {
+		out.layers.erase(std::remove_if(out.layers.begin(), out.layers.end(),
+										[](const Layer& layer) { return !layer.visible; }),
+						 out.layers.end());
+		recomputeBounds(out);
+	}
+	return out;
+}
+
 void originToPage(Document& doc) {
 	recomputeBounds(doc);
 	translate(doc, {-doc.minX, -doc.minY});
@@ -2144,6 +2909,9 @@ void flipY(Document& doc) {
 						cmd.c2.y = top - cmd.c2.y;
 					} else if (cmd.type == Cmd::QuadTo) {
 						cmd.c1.y = top - cmd.c1.y;
+					} else if (cmd.type == Cmd::ArcTo) {
+						cmd.xRotDeg = -cmd.xRotDeg;
+						cmd.sweep = !cmd.sweep;
 					}
 					if (cmd.type != Cmd::Close) {
 						cmd.p.y = top - cmd.p.y;
@@ -2227,65 +2995,58 @@ CurvePromotionResult promoteCurves(Document& doc, const CurvePromotionSettings& 
 
 			std::vector<glm::vec2> pts;
 			bool closed = false;
-			if (!polylineAnchors(entity.path, pts, closed)) {
-				continue;
-			}
+			const bool purePolyline = polylineAnchors(entity.path, pts, closed);
 
-			glm::vec2 center{0.f, 0.f};
-			float radius = 0.f;
+			if (purePolyline) {
+				glm::vec2 center{0.f, 0.f};
+				float radius = 0.f;
 
-			if (closed && settings.promoteFacetedCircles &&
-				pts.size() >= static_cast<std::size_t>(settings.facetedCircleMinVertices) &&
-				fitCircle(pts, settings.facetedCircleMaxRelativeError, center, radius) &&
-				edgesAreEven(pts, settings.facetedCircleMaxEdgeVariance)) {
-				const glm::vec4 color = entity.color;
-				const std::string layerName = entity.layer;
-				const bool filled = entity.filled;
-				const float width = entity.strokeWidthMm;
-				const bool dim = entity.fromDimension;
-				entity = makeCircleEntity(center, radius);
-				entity.color = color;
-				entity.layer = layerName;
-				entity.filled = filled;
-				entity.strokeWidthMm = width;
-				entity.fromDimension = dim;
-				++result.circlesPromoted;
-				continue;
-			}
-
-			if (!closed && settings.promoteFacetedArcs &&
-				pts.size() >= static_cast<std::size_t>(settings.facetedArcMinVertices) &&
-				fitCircle(pts, settings.facetedCircleMaxRelativeError, center, radius)) {
-				// Unwrap the sample angles so the sweep keeps its direction.
-				std::vector<float> angles;
-				angles.reserve(pts.size());
-				for (const auto& p : pts) {
-					angles.push_back(std::atan2(p.y - center.y, p.x - center.x) * kRadToDeg);
-				}
-				for (std::size_t i = 1; i < angles.size(); ++i) {
-					while (angles[i] - angles[i - 1] > 180.f) {
-						angles[i] -= 360.f;
-					}
-					while (angles[i] - angles[i - 1] < -180.f) {
-						angles[i] += 360.f;
-					}
-				}
-				const float sweep = angles.back() - angles.front();
-				if (std::abs(sweep) < 5.f || std::abs(sweep) > 359.f) {
+				if (closed && settings.promoteFacetedCircles &&
+					pts.size() >= static_cast<std::size_t>(settings.facetedCircleMinVertices) &&
+					fitCircle(pts, settings.facetedCircleMaxRelativeError, center, radius) &&
+					edgesAreEven(pts, settings.facetedCircleMaxEdgeVariance)) {
+					const glm::vec4 color = entity.color;
+					const std::string layerName = entity.layer;
+					const bool filled = entity.filled;
+					const float width = entity.strokeWidthMm;
+					const bool dim = entity.fromDimension;
+					entity = makeCircleEntity(center, radius);
+					entity.color = color;
+					entity.layer = layerName;
+					entity.filled = filled;
+					entity.strokeWidthMm = width;
+					entity.fromDimension = dim;
+					++result.circlesPromoted;
 					continue;
 				}
-				const glm::vec4 color = entity.color;
-				const std::string layerName = entity.layer;
-				const bool filled = entity.filled;
-				const float width = entity.strokeWidthMm;
-				const bool dim = entity.fromDimension;
-				entity = makeArcEntity(center, radius, angles.front(), angles.back());
-				entity.color = color;
-				entity.layer = layerName;
-				entity.filled = filled;
-				entity.strokeWidthMm = width;
-				entity.fromDimension = dim;
-				++result.arcsPromoted;
+
+				float sweepDeg = 0.f;
+				if (!closed && settings.promoteFacetedArcs &&
+					pts.size() >= static_cast<std::size_t>(settings.facetedArcMinVertices) &&
+					spanIsFacetedArc(pts, 0, pts.size() - 1, settings.facetedCircleMaxRelativeError,
+									 center, radius, sweepDeg)) {
+					const float startDeg =
+						std::atan2(pts.front().y - center.y, pts.front().x - center.x) * kRadToDeg;
+					const glm::vec4 color = entity.color;
+					const std::string layerName = entity.layer;
+					const bool filled = entity.filled;
+					const float width = entity.strokeWidthMm;
+					const bool dim = entity.fromDimension;
+					entity = makeArcEntity(center, radius, startDeg, startDeg + sweepDeg);
+					entity.color = color;
+					entity.layer = layerName;
+					entity.filled = filled;
+					entity.strokeWidthMm = width;
+					entity.fromDimension = dim;
+					++result.arcsPromoted;
+					continue;
+				}
+			}
+
+			// Filleted outlines / rounded rects / non-circular faceted curves (works on
+			// mixed and multi-contour paths too).
+			if (settings.promoteFacetedArcs) {
+				result.arcsPromoted += promoteArcSpansInPath(entity.path, settings);
 			}
 		}
 	}
@@ -2294,6 +3055,14 @@ CurvePromotionResult promoteCurves(Document& doc, const CurvePromotionSettings& 
 		recomputeBounds(doc);
 	}
 	return result;
+}
+
+CurvePromotionResult joinAndPromoteCurves(Document& doc, const CurvePromotionSettings& settings,
+										  float joinTolMm, bool join) {
+	if (join) {
+		joinConnectedPaths(doc, joinTolMm);
+	}
+	return promoteCurves(doc, settings);
 }
 
 Document documentFromParsed(const plot::ParsedPathDoc& parsed) {
@@ -2336,12 +3105,23 @@ Document documentFromParsed(const plot::ParsedPathDoc& parsed) {
 	return doc;
 }
 
-bool save(const Document& doc, const std::string& path) {
+bool save(const Document& doc, const std::string& path, const SaveSettings& settings) {
+	const Document prepared = prepareForSave(doc, settings);
+	if (prepared.empty()) {
+		return false;
+	}
+
+	const DL_Codes::version version =
+		settings.version == DxfAcadVersion::R12 ? DL_VERSION_R12 : DL_VERSION_2000;
 	DL_Dxf dxf;
-	DL_WriterA* dw = dxf.out(path.c_str(), DL_VERSION_2000);
+	DL_WriterA* dw = dxf.out(path.c_str(), version);
 	if (dw == nullptr) {
 		return false;
 	}
+
+	const bool isR12 = settings.version == DxfAcadVersion::R12;
+	const WriteFlags writeFlags{settings.exportCurvesAsPolylines,
+								!settings.exportSplinesAsSplines || isR12, isR12};
 
 	dxf.writeHeader(*dw);
 	dw->sectionEnd();
@@ -2356,14 +3136,14 @@ bool save(const Document& doc, const std::string& path) {
 	dw->tableEnd();
 
 	int layerCount = 1;
-	for (const auto& layer : doc.layers) {
+	for (const auto& layer : prepared.layers) {
 		if (layer.name != "0") {
 			++layerCount;
 		}
 	}
 	dw->table("LAYER", layerCount);
 	bool wroteZero = false;
-	for (const auto& layer : doc.layers) {
+	for (const auto& layer : prepared.layers) {
 		if (layer.name != "0") {
 			continue;
 		}
@@ -2376,7 +3156,7 @@ bool save(const Document& doc, const std::string& path) {
 		dxf.writeLayer(*dw, DL_LayerData("0", 0),
 					   DL_Attributes("", DL_Codes::black, -1, "CONTINUOUS", 1.0));
 	}
-	for (const auto& layer : doc.layers) {
+	for (const auto& layer : prepared.layers) {
 		if (layer.name == "0") {
 			continue;
 		}
@@ -2412,7 +3192,7 @@ bool save(const Document& doc, const std::string& path) {
 
 	dw->sectionEntities();
 	std::vector<PendingImageWrite> images;
-	for (const auto& layer : doc.layers) {
+	for (const auto& layer : prepared.layers) {
 		for (const auto& entity : layer.entities) {
 			int width = -1;
 			if (entity.strokeWidthMm > 0.f) {
@@ -2420,7 +3200,7 @@ bool save(const Document& doc, const std::string& path) {
 			}
 			const DL_Attributes attrib(layer.name.empty() ? "0" : layer.name, DL_Codes::bylayer,
 									   width, "BYLAYER", 1.0);
-			writeEntity(dxf, *dw, entity, attrib, images);
+			writeEntity(dxf, *dw, entity, attrib, images, writeFlags);
 		}
 	}
 	dw->sectionEnd();

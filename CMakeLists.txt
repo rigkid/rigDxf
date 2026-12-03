@@ -50,6 +50,10 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/tools/dxf_smoke.cpp")
 	add_executable(dxf_smoke "${CMAKE_CURRENT_LIST_DIR}/tools/dxf_smoke.cpp")
 	target_link_libraries(dxf_smoke PRIVATE ${PACK_NAME})
 endif()
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/tools/dxf_inspect.cpp")
+	add_executable(dxf_inspect "${CMAKE_CURRENT_LIST_DIR}/tools/dxf_inspect.cpp")
+	target_link_libraries(dxf_inspect PRIVATE ${PACK_NAME})
+endif()
 
 message(STATUS "Configured pack: ${PACK_NAME} (DXF read/write via dxflib)")
 

@@ -70,8 +70,9 @@ struct CurvePromotionSettings {
 	bool promoteFacetedCircles = false;
 	bool promoteFacetedArcs = false;
 	int facetedCircleMinVertices = 16;
-	int facetedArcMinVertices = 8;
-	float facetedCircleMaxRelativeError = 0.01f;
+	/** @brief Min samples for a whole-path arc or an in-path fillet span. */
+	int facetedArcMinVertices = 4;
+	float facetedCircleMaxRelativeError = 0.02f;
 	float facetedCircleMaxEdgeVariance = 0.05f;
 };
 
@@ -79,6 +80,27 @@ struct CurvePromotionResult {
 	int circlesPromoted = 0;
 	int arcsPromoted = 0;
 	int entitiesExamined = 0;
+};
+
+/** @brief AutoCAD DXF revision for ASCII write (dxflib R12 / R2000). */
+enum class DxfAcadVersion : uint8_t { R12, R2000 };
+
+/**
+ * @brief Options for `save` - SolidWorks-shaped subset that dxflib can honor.
+ * @details ASCII only. Binary, font maps, multi-sheet, and paper space are out.
+ */
+struct SaveSettings {
+	DxfAcadVersion version = DxfAcadVersion::R2000;
+	bool exportSplinesAsSplines = true;
+	bool exportCurvesAsPolylines = false;
+	bool mergeEndpoints = false;
+	float mergeTolMm = 0.02f;
+	bool exportHiddenLayers = false;
+	float scale = 1.f;
+	bool promoteFacetedCircles = false;
+	bool promoteFacetedArcs = false;
+	bool complementArcs = false;
+	bool mirrorY = false;
 };
 
 } // namespace dxf
