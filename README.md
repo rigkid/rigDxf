@@ -12,6 +12,8 @@ Depends on **rigPlotComponent** (+ **rigComponent** for `CArc` / `CEllipse` / `C
 
 `setup()` registers `.dxf` on `plot::PlotFormatRegistry` (`dxf::registerPlotFormats`). Standalone `loadFile` / `save` need no **rigPlotter**.
 
+When **rigImGui** `Mui` is attached (soft link at configure time), the pack registers a `.dxf` file-browser Icons decoder on `Mui::registerFileThumbnailDecoder`. CPU RGBA of flattened path contours (stroke-first; filled entities get coverage fill). Text and images are skipped. Import/export still works without a UI pack.
+
 Coverage detail: [docs/dxf-coverage.md](docs/dxf-coverage.md).
 
 ## Curve promotion

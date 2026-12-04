@@ -1,16 +1,19 @@
 #include "rigDxf.h"
 #include "PlotDxfFormats.h"
 
-#include <spdlog/spdlog.h>
+#include "DxfThumbnail.h"
 #include "core/RigKitEngine.h"
 #include "core/pack/PackRegistry.h"
 
+#include <spdlog/spdlog.h>
+
+#if defined(RIGDXF_HAS_RIGIMGUI)
+#include "rigImGui.h"
+#endif
+
 namespace rigkit {
 
-rigDxf::rigDxf() : IPack("rigDxf") {
-	
-
-}
+rigDxf::rigDxf() : IPack("rigDxf") {}
 
 bool rigDxf::init() {
 	spdlog::info("[rigDxf] init");
@@ -26,6 +29,28 @@ void rigDxf::setup() {
 	}
 
 	spdlog::info("[rigDxf] setup (LINE / LWPOLYLINE loader ready)");
+	registerFileThumbnails();
+}
+
+void rigDxf::onUiAttached() {
+	registerFileThumbnails();
+}
+
+void rigDxf::registerFileThumbnails() {
+#if defined(RIGDXF_HAS_RIGIMGUI)
+	auto* engine = getEngine();
+	if (!engine) {
+		return;
+	}
+	Mui* mui = authorMui(*engine);
+	if (!mui) {
+		return;
+	}
+	mui->registerFileThumbnailDecoder(".dxf", [](const std::string& path, int maxEdge,
+												 Mui::FileThumbnailPixels& out) {
+		return dxf::rasterizeFileThumbnail(path, maxEdge, out.w, out.h, out.rgba);
+	});
+#endif
 }
 
 } // namespace rigkit

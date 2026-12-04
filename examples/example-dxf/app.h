@@ -12,11 +12,7 @@ class rigVectorUi;
 
 class DxfHeroApp : public rigkit::IApp {
   public:
-	DxfHeroApp() {
-		window().width = 1100;
-		window().height = 700;
-		window().title = "rigDxf - DXF artboard";
-	}
+	DxfHeroApp() = default;
 	void setup() override;
 	void update(float) override {}
 	void draw() override {}

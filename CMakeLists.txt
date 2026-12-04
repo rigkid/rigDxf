@@ -29,6 +29,8 @@ add_library(${PACK_NAME} STATIC
 	src/DxfDocument.h
 	src/DxfLoader.cpp
 	src/DxfLoader.h
+	src/DxfThumbnail.cpp
+	src/DxfThumbnail.h
 	src/PlotDxfFormats.cpp
 	src/PlotDxfFormats.h
 )
@@ -47,6 +49,11 @@ target_include_directories(${PACK_NAME} PUBLIC
 target_include_directories(${PACK_NAME} PRIVATE
 	${_dxflib_dir}
 )
+# File-browser Icons decoder is ImGui chrome only; keep IO pack linkable without UI.
+if(TARGET rigImGui)
+	target_compile_definitions(${PACK_NAME} PRIVATE RIGDXF_HAS_RIGIMGUI=1)
+	target_link_libraries(${PACK_NAME} PRIVATE rigImGui)
+endif()
 
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/tools/dxf_smoke.cpp")
 	add_executable(dxf_smoke "${CMAKE_CURRENT_LIST_DIR}/tools/dxf_smoke.cpp")

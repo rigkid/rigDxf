@@ -10,6 +10,7 @@ on:
 env:
   PACK: rigDxf
   EXAMPLE: example-dxf
+  SMOKE: dxf_smoke
 
 jobs:
   style:
@@ -106,6 +107,16 @@ jobs:
           -G Ninja
           -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build example
+      - name: Build example + unit smoke
         working-directory: host
-        run: cmake --build "packs/${PACK}/examples/${EXAMPLE}/build"
+        run: >
+          cmake --build "packs/${PACK}/examples/${EXAMPLE}/build"
+          --target example-dxf ${SMOKE}
+
+      - name: Run unit smoke
+        working-directory: host
+        run: |
+          BUILD="packs/${PACK}/examples/${EXAMPLE}/build"
+          BIN=$(find "$BUILD" -type f -name "$SMOKE" -executable | head -1)
+          test -n "$BIN"
+          "$BIN"

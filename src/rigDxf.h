@@ -12,6 +12,10 @@ class rigDxf : public IPack {
 	rigDxf();
 	bool init() override;
 	void setup() override;
+	void onUiAttached() override;
+
+  private:
+	void registerFileThumbnails();
 };
 
 } // namespace rigkit

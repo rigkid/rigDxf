@@ -1,10 +1,12 @@
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <string>
 #include <vector>
 
 #include "DxfLoader.h"
+#include "DxfThumbnail.h"
 #include "PathEllipticArc.h"
 
 namespace {
@@ -481,6 +483,36 @@ int main() {
 			std::printf("dxf_smoke FAIL CPath curves were flattened instead of exported natively\n");
 			return 1;
 		}
+	}
+
+
+	{
+		const char* thumbPath = "dxf_smoke_thumb.dxf";
+		if (!writeFacetedCircleDxf(thumbPath)) {
+			std::printf("dxf_smoke FAIL write thumb fixture\n");
+			return 1;
+		}
+		int tw = 0;
+		int th = 0;
+		std::vector<std::uint8_t> pixels;
+		const bool okThumb =
+			rigkit::dxf::rasterizeFileThumbnail(thumbPath, 80, tw, th, pixels);
+		std::remove(thumbPath);
+		if (!okThumb || tw < 1 || th < 1) {
+			std::printf("dxf_smoke FAIL thumb raster\n");
+			return 1;
+		}
+		size_t ink = 0;
+		for (size_t i = 3; i < pixels.size(); i += 4) {
+			if (pixels[i] > 16) {
+				++ink;
+			}
+		}
+		if (ink < 20) {
+			std::printf("dxf_smoke FAIL thumb ink=%zu\n", ink);
+			return 1;
+		}
+		std::printf("dxf_smoke thumb ok %dx%d ink=%zu\n", tw, th, ink);
 	}
 
 	return 0;
