@@ -21,7 +21,7 @@ bool loadFile(const std::string& path, Document& out);
 bool loadBuffer(const std::vector<char>& bytes, Document& out);
 
 /**
- * @brief Convenience: loadFile then flattenToParsed for PlotDoc.
+ * @brief Convenience: loadFile then flattenToParsed for VectorDoc.
  * @details Keeps the historical ParsedPathDoc entry point.
  */
 bool loadFile(const std::string& path, plot::ParsedPathDoc& out);
@@ -57,7 +57,7 @@ CurvePromotionResult promoteCurves(Document& doc, const CurvePromotionSettings& 
 
 /**
  * @brief Join exploded LINE chains, then promote faceted circles/arcs.
- * @details One-shot prep for CNC / PlotDoc import. @p joinTolMm is ignored when
+ * @details One-shot prep for CNC / VectorDoc import. @p joinTolMm is ignored when
  * @p join is false. Promotion follows @p settings (flags may all be off).
  */
 CurvePromotionResult joinAndPromoteCurves(Document& doc,

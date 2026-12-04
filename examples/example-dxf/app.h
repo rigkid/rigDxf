@@ -22,7 +22,7 @@ class DxfHeroApp : public rigkit::IApp {
 	void draw() override {}
 
 	void openDxf(const std::string& path);
-	/** @brief Reload PlotDoc sourcePath with join + promote, then commit. */
+	/** @brief Reload VectorDoc sourcePath with join + promote, then commit. */
 	void joinAndPromote();
 
 	int lastCirclesPromoted() const { return m_lastCirclesPromoted; }

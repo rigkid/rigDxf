@@ -29,6 +29,8 @@ add_library(${PACK_NAME} STATIC
 	src/DxfDocument.h
 	src/DxfLoader.cpp
 	src/DxfLoader.h
+	src/PlotDxfFormats.cpp
+	src/PlotDxfFormats.h
 )
 target_link_libraries(${PACK_NAME} PUBLIC rigkit)
 target_link_libraries(${PACK_NAME} PRIVATE dxflib)

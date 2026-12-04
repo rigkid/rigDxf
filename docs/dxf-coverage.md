@@ -2,9 +2,9 @@
 
 rigDxf is a **2D geometry subset** for plot / artboard hosts. It does not implement the Autodesk DXF reference (R12 through current). The parser is vendored **dxflib 3.26** (ASCII only).
 
-If a drawing looks incomplete, check `Document::errors` after `loadFile` (or the `[PlotDoc] DXF` warn line). Counts look like `INSERT unresolved=2`. Types dxflib never parses do not appear there.
+If a drawing looks incomplete, check `Document::errors` after `loadFile` (or the `[VectorDoc] DXF` warn line). Counts look like `INSERT unresolved=2`. Types dxflib never parses do not appear there.
 
-`loadFile` and `save` share one `Document`. Every kind we keep on read is written back as the same DXF type (or the closest typed entity). `flattenToParsed` / `documentFromParsed` is the plot IR bridge; `PlotDoc::exportDxf` goes through that IR so typed Arc / Ellipse / Spline become paths, then DXF polylines / hatches.
+`loadFile` and `save` share one `Document`. Every kind we keep on read is written back as the same DXF type (or the closest typed entity). `flattenToParsed` / `documentFromParsed` is the plot IR bridge; `VectorDoc::exportFile` (`.dxf`) goes through that IR so typed Arc / Ellipse / Spline become paths, then DXF polylines / hatches.
 
 ## Imported (model-space 2D)
 
@@ -88,9 +88,9 @@ A file that is "mostly tables and MTEXT" can load as a few lines and look empty.
 | XLine / Ray | XLINE / RAY |
 | Layer.visible | LAYER off / frozen flags |
 
-`flattenToParsed` keeps circular / elliptical arcs as `CPath::ArcTo` (full turns = two half-arcs) so PlotDoc Direct Select can edit endpoints. Splines still sample to `LineTo`. `documentFromParsed` rebuilds Paths / Texts / Images from plot IR so Export DXF matches the artboard; ArcTo strokes write as polylines unless a later typed round-trip is added.
+`flattenToParsed` keeps circular / elliptical arcs as `CPath::ArcTo` (full turns = two half-arcs) so VectorDoc Direct Select can edit endpoints. Splines still sample to `LineTo`. `documentFromParsed` rebuilds Paths / Texts / Images from plot IR so Export DXF matches the artboard; ArcTo strokes write as polylines unless a later typed round-trip is added.
 
-`joinAndPromoteCurves` stitches exploded LINE chains then runs faceted circle/arc recovery - the one-shot PlotDoc / sidebar prep. Whole-path circles/arcs become typed entities; **filleted corners** (faceted runs inside a longer polyline) become `CPath::ArcTo` spans so Direct Select keeps one outline.
+`joinAndPromoteCurves` stitches exploded LINE chains then runs faceted circle/arc recovery - the one-shot VectorDoc / sidebar prep. Whole-path circles/arcs become typed entities; **filleted corners** (faceted runs inside a longer polyline) become `CPath::ArcTo` spans so Direct Select keeps one outline.
 
 ## Not a goal
 

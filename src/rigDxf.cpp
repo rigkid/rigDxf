@@ -1,6 +1,8 @@
 #include "rigDxf.h"
+#include "PlotDxfFormats.h"
 
 #include <spdlog/spdlog.h>
+#include "core/RigKitEngine.h"
 #include "core/pack/PackRegistry.h"
 
 namespace rigkit {
@@ -16,6 +18,13 @@ bool rigDxf::init() {
 }
 
 void rigDxf::setup() {
+	auto* engine = getEngine();
+	if (engine) {
+		if (auto* ecs = engine->getECSManager()) {
+			dxf::registerPlotFormats(*ecs);
+		}
+	}
+
 	spdlog::info("[rigDxf] setup (LINE / LWPOLYLINE loader ready)");
 }
 

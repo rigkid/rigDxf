@@ -8,7 +8,9 @@ Vendors [dxflib](third_party/dxflib/) 3.26 (**GPL-2.0-or-later**). This pack is 
 
 Depends on **rigPlotComponent** (+ **rigComponent** for `CArc` / `CEllipse` / `CSpline`). Headless gate: `tools/dxf_smoke.cpp`.
 
-**This is not the Autodesk DXF spec.** The parse ceiling is dxflib's entity list. Anything dxflib does not emit is dropped with no count. Types we hear but do not keep are counted in `Document::errors` (and logged by `PlotDoc::importDxf`).
+**This is not the Autodesk DXF spec.** The parse ceiling is dxflib's entity list. Anything dxflib does not emit is dropped with no count. Types we hear but do not keep are counted in `Document::errors` (and logged by DXF import through `VectorDoc::importFile`).
+
+`setup()` registers `.dxf` on `plot::PlotFormatRegistry` (`dxf::registerPlotFormats`). Standalone `loadFile` / `save` need no **rigPlotter**.
 
 Coverage detail: [docs/dxf-coverage.md](docs/dxf-coverage.md).
 
@@ -31,7 +33,7 @@ auto result = rigkit::dxf::joinAndPromoteCurves(doc, settings); // join LINE cha
 // result.circlesPromoted, result.arcsPromoted, result.entitiesExamined
 ```
 
-The example is a **PlotDoc** artboard (`rigVectorUi`): Direct Select shows path anchors / ArcTo endpoints, **Join + Promote** runs join then faceted recovery in one pass, Export DXF writes the edited paths. Typed arcs flatten to `CPath::ArcTo` so curves stay editable.
+The example is a **VectorDoc** artboard (`rigVectorUi`): Direct Select shows path anchors / ArcTo endpoints, **Join + Promote** runs join then faceted recovery in one pass, Export DXF writes the edited paths. Typed arcs flatten to `CPath::ArcTo` so curves stay editable.
 
 ## API sketch
 

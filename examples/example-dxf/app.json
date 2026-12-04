@@ -2,7 +2,7 @@
   "name": "example-dxf",
   "version": "0.1.0",
   "license": "GPL-2.0-or-later",
-  "description": "rigDxf example - PlotDoc artboard edit of DXF (join+promote, path handles)",
+  "description": "rigDxf example - VectorDoc artboard edit of DXF (join+promote, path handles)",
   "window": { "width": 1100, "height": 700, "title": "rigDxf - DXF artboard" },
   "dependencies": [
     { "name": "rigComponent", "url": "https://github.com/rigkid/rigComponent.git", "ref": "main" },

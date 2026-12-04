@@ -19,7 +19,7 @@
 #include "packs/rigPlotComponent/src/CPathEditSelection.h"
 #include "packs/rigPlotComponent/src/ParsedPathDoc.h"
 #include "packs/rigPlotComponent/src/rigPlotComponent.h"
-#include "packs/rigPlotter/src/PlotDoc.h"
+#include "packs/rigPlotter/src/VectorDoc.h"
 #include "packs/rigPlotter/src/rigPlotter.h"
 #include "packs/rigProject/src/rigProject.h"
 #include "packs/rigSvg/src/rigSvg.h"
@@ -36,7 +36,7 @@
 
 namespace {
 
-std::string sourceFileName(const rigkit::PlotDoc& doc) {
+std::string sourceFileName(const rigkit::VectorDoc& doc) {
 	const std::string& path = doc.meta().sourcePath;
 	if (path.empty()) {
 		return {};
@@ -121,7 +121,7 @@ void DxfHeroApp::openDxf(const std::string& path) {
 		}
 	}
 	if (!ok) {
-		ok = m_plotter->doc().importDxf(path);
+		ok = m_plotter->doc().importFile(path);
 	}
 	if (!ok) {
 		spdlog::error("dxf - failed to import {}", path);
@@ -201,7 +201,7 @@ void DxfHeroApp::joinAndPromote() {
 }
 
 void DxfHeroApp::setup() {
-	spdlog::info("dxf - PlotDoc artboard (join+promote, path handles)");
+	spdlog::info("dxf - VectorDoc artboard (join+promote, path handles)");
 	m_engine->setClearColor(0.07f, 0.07f, 0.086f, 1.f);
 
 	auto* packs = m_engine->getPackManager();

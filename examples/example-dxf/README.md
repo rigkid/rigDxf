@@ -2,7 +2,7 @@
 
 ![preview](img/preview.png)
 
-PlotDoc artboard of a mounting-plate fixture (`data/demo.dxf`): pan/zoom, Direct Select points/handles, Join + Promote for exploded LINE drawings, Export DXF.
+VectorDoc artboard of a mounting-plate fixture (`data/demo.dxf`): pan/zoom, Direct Select points/handles, Join + Promote for exploded LINE drawings, Export DXF.
 
 ## Build-n-Run
 
