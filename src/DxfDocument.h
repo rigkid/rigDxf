@@ -29,6 +29,10 @@ struct Entity {
 	bool filled = false;
 	/// Stroke in mm (0 = default hairline). Polyline geometric width, else lineweight.
 	float strokeWidthMm = 0.f;
+	/// DXF linetype name (empty or CONTINUOUS = solid).
+	std::string linetype;
+	/// Resolved alternating on/off dash lengths in mm (empty = solid).
+	std::vector<float> dashPatternMm;
 
 	ecs::CPath path;
 	ecs::CArc arc;

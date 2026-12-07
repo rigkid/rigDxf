@@ -718,6 +718,12 @@ Entity xformEntity(const Entity& src, const InsertXform& t) {
 		e.xlineDir = xformVector(t, e.xlineDir);
 		break;
 	}
+	const float avgScale = 0.5f * (std::abs(t.sx) + std::abs(t.sy));
+	if (avgScale > 1e-6f && std::abs(avgScale - 1.f) > 1e-6f) {
+		for (float& d : e.dashPatternMm) {
+			d *= avgScale;
+		}
+	}
 	return e;
 }
 
@@ -854,14 +860,203 @@ float polylineGeomWidthMm(DL_Dxf* reader) {
 	return static_cast<float>(w);
 }
 
+std::string upperAscii(std::string s) {
+	for (char& c : s) {
+		if (c >= 'a' && c <= 'z') {
+			c = static_cast<char>(c - 'a' + 'A');
+		}
+	}
+	return s;
+}
+
+/**
+ * @brief Standard AutoCAD ISO / ACAD linetype fallback definitions (mm).
+ * @details Used when an entity references a standard name not defined in LTYPE.
+ */
+std::vector<double> builtinLinetypeDashes(const std::string& upperName) {
+	if (upperName == "DASHED" || upperName == "ACAD_ISO02W100") {
+		return {12.0, -3.0};
+	}
+	if (upperName == "DASHED2") {
+		return {6.0, -3.0};
+	}
+	if (upperName == "DASHEDX2") {
+		return {24.0, -6.0};
+	}
+	if (upperName == "HIDDEN") {
+		return {6.35, -3.175};
+	}
+	if (upperName == "HIDDEN2") {
+		return {3.175, -1.5875};
+	}
+	if (upperName == "HIDDENX2") {
+		return {12.7, -6.35};
+	}
+	if (upperName == "CENTER" || upperName == "ACAD_ISO08W100") {
+		return {24.0, -3.0, 6.0, -3.0};
+	}
+	if (upperName == "CENTER2") {
+		return {12.0, -1.5, 3.0, -1.5};
+	}
+	if (upperName == "CENTERX2") {
+		return {48.0, -6.0, 12.0, -6.0};
+	}
+	if (upperName == "DASHDOT" || upperName == "ACAD_ISO04W100") {
+		return {12.0, -3.0, 0.0, -3.0};
+	}
+	if (upperName == "DASHDOT2") {
+		return {6.0, -1.5, 0.0, -1.5};
+	}
+	if (upperName == "DASHDOTX2") {
+		return {24.0, -6.0, 0.0, -6.0};
+	}
+	if (upperName == "DOT" || upperName == "ACAD_ISO07W100") {
+		return {0.0, -3.0};
+	}
+	if (upperName == "DOT2") {
+		return {0.0, -1.5};
+	}
+	if (upperName == "DOTX2") {
+		return {0.0, -6.0};
+	}
+	if (upperName == "PHANTOM" || upperName == "ACAD_ISO05W100") {
+		return {24.0, -3.0, 0.0, -3.0, 0.0, -3.0};
+	}
+	if (upperName == "PHANTOM2") {
+		return {12.0, -1.5, 0.0, -1.5, 0.0, -1.5};
+	}
+	if (upperName == "DIVIDE" || upperName == "ACAD_ISO06W100") {
+		return {12.0, -3.0, 0.0, -3.0, 0.0, -3.0};
+	}
+	if (upperName == "ACAD_ISO03W100") {
+		return {12.0, -18.0};
+	}
+	return {};
+}
+
+/**
+ * @brief Convert DXF signed LTYPE pattern elements (+dash, 0 dot, -gap) to
+ * alternating positive SVG dash lengths [on, off, on, off, ...] in mm.
+ */
+std::vector<float> dxfElementsToSvgDashMm(const std::vector<double>& raw, float scale) {
+	if (raw.empty() || !(scale > 0.f)) {
+		return {};
+	}
+	bool hasGap = false;
+	double gapSum = 0.0;
+	int gapCount = 0;
+	for (double v : raw) {
+		if (v < -1e-9) {
+			hasGap = true;
+			gapSum += -v;
+			++gapCount;
+		}
+	}
+	if (!hasGap) {
+		return {};
+	}
+	const float dotMm = std::max(
+		0.15f, std::min(0.5f, static_cast<float>((gapSum / std::max(1, gapCount)) * scale * 0.12)));
+
+	struct Run {
+		bool on = true;
+		float len = 0.f;
+	};
+	std::vector<Run> runs;
+	runs.reserve(raw.size());
+	for (double v : raw) {
+		const bool on = v >= -1e-9;
+		const float len = (std::abs(v) <= 1e-9) ? dotMm : static_cast<float>(std::abs(v)) * scale;
+		if (!runs.empty() && runs.back().on == on) {
+			runs.back().len += len;
+		} else {
+			runs.push_back({on, len});
+		}
+	}
+	// Rotate so pattern starts with an "on" dash.
+	if (!runs.empty() && !runs.front().on) {
+		Run first = runs.front();
+		runs.erase(runs.begin());
+		if (!runs.empty() && !runs.back().on) {
+			runs.back().len += first.len;
+		} else {
+			runs.push_back(first);
+		}
+	}
+	if (runs.size() < 2) {
+		return {};
+	}
+	std::vector<float> out;
+	out.reserve(runs.size() + 1);
+	for (const auto& r : runs) {
+		out.push_back(std::max(1e-3f, r.len));
+	}
+	if ((out.size() & 1u) != 0u) {
+		out.push_back(out.back());
+	}
+	return out;
+}
+
+/** @brief Convert SVG alternating [on, off, ...] dash lengths to DXF signed group-49 elements. */
+std::vector<double> svgDashToDxfElements(const std::vector<float>& dash, double& outTotalLen) {
+	outTotalLen = 0.0;
+	std::vector<float> pat;
+	pat.reserve(dash.size() * 2);
+	for (float v : dash) {
+		if (!std::isfinite(v) || v < 0.f) {
+			return {};
+		}
+		pat.push_back(v);
+	}
+	if (pat.empty()) {
+		return {};
+	}
+	if ((pat.size() & 1u) != 0u) {
+		pat.insert(pat.end(), pat.begin(), pat.end());
+	}
+	std::vector<double> elems;
+	elems.reserve(pat.size());
+	for (std::size_t i = 0; i < pat.size(); ++i) {
+		const bool on = (i & 1u) == 0u;
+		const double len = static_cast<double>(pat[i]);
+		elems.push_back(on ? len : -std::max(1e-4, len));
+		outTotalLen += std::abs(elems.back());
+	}
+	if (outTotalLen <= 1e-6) {
+		elems.clear();
+		outTotalLen = 0.0;
+	}
+	return elems;
+}
+
 /** @brief dxflib callbacks to typed POD entities, layer by layer. */
 class RigDxfAdapter : public DL_CreationAdapter {
   public:
 	void bindReader(DL_Dxf* reader) { m_reader = reader; }
 
+	void setVariableDouble(const std::string& key, double value, int) override {
+		if (upperAscii(key) == "$LTSCALE" && value > 0.0) {
+			m_globalLtscale = static_cast<float>(value);
+		}
+	}
+
+	void addLinetypeDash(double length) override { m_pendingLinetypeDashes.push_back(length); }
+
+	void addLinetype(const DL_LinetypeData& data) override {
+		const std::string key = upperAscii(data.name);
+		if (!key.empty() && !m_pendingLinetypeDashes.empty()) {
+			m_linetypes[key] = std::move(m_pendingLinetypeDashes);
+		}
+		m_pendingLinetypeDashes.clear();
+	}
+
 	void addLayer(const DL_LayerData& data) override {
 		m_layerColors[data.name] =
 			resolveLayerColor(getAttributes(), static_cast<int>(m_layers.size()));
+		const std::string lt = upperAscii(getAttributes().getLinetype());
+		if (!lt.empty() && lt != "BYLAYER" && lt != "BYBLOCK") {
+			m_layerLinetypes[data.name] = lt;
+		}
 		Layer& layer = ensureLayer(data.name);
 		layer.visible = !data.off && (data.flags & 1) == 0;
 	}
@@ -1193,6 +1388,10 @@ class RigDxfAdapter : public DL_CreationAdapter {
 	std::vector<Layer> m_layers;
 	std::map<std::string, std::size_t> m_layerIndex;
 	std::map<std::string, glm::vec4> m_layerColors;
+	std::map<std::string, std::string> m_layerLinetypes;
+	std::map<std::string, std::vector<double>> m_linetypes;
+	std::vector<double> m_pendingLinetypeDashes;
+	float m_globalLtscale = 1.f;
 	std::map<std::string, Block> m_blocks;
 
 	bool m_collectingBlock = false;
@@ -1262,6 +1461,29 @@ class RigDxfAdapter : public DL_CreationAdapter {
 			const int width = getAttributes().getWidth();
 			if (width > 0) {
 				e.strokeWidthMm = static_cast<float>(width) * 0.01f;
+			}
+		}
+		if (e.dashPatternMm.empty() && !e.filled) {
+			std::string lt = upperAscii(getAttributes().getLinetype());
+			if (lt.empty() || lt == "BYLAYER") {
+				const auto lit = m_layerLinetypes.find(layerName);
+				if (lit != m_layerLinetypes.end()) {
+					lt = lit->second;
+				} else {
+					lt.clear();
+				}
+			}
+			if (!lt.empty() && lt != "CONTINUOUS" && lt != "BYBLOCK" && lt != "BYLAYER") {
+				e.linetype = lt;
+				const auto dt = m_linetypes.find(lt);
+				const std::vector<double> elems =
+					(dt != m_linetypes.end()) ? dt->second : builtinLinetypeDashes(lt);
+				if (!elems.empty()) {
+					const double entScale = getAttributes().getLinetypeScale();
+					const float scale =
+						m_globalLtscale * (entScale > 1e-6 ? static_cast<float>(entScale) : 1.f);
+					e.dashPatternMm = dxfElementsToSvgDashMm(elems, scale);
+				}
 			}
 		}
 		if (m_dimBlock) {
@@ -1485,7 +1707,8 @@ glm::vec2 ellipsePoint(float cx, float cy, float rx, float ry, float angleDeg, f
 }
 
 /** @brief Append SVG ArcTo slices for a CArc (full turns become two half-arcs). */
-void appendArcCommands(ecs::CPath& path, const ecs::CArc& arc, float rotationDegrees, bool closePie) {
+void appendArcCommands(ecs::CPath& path, const ecs::CArc& arc, float rotationDegrees,
+					   bool closePie) {
 	const float start = arc.startAngleDegrees;
 	float end = arc.endAngleDegrees;
 	float sweep = end - start;
@@ -1511,7 +1734,8 @@ void appendArcCommands(ecs::CPath& path, const ecs::CArc& arc, float rotationDeg
 		}
 		const glm::vec2 p1 = ellipsePoint(arc.cx, arc.cy, arc.rx, arc.ry, a1, rotationDegrees);
 		path.commands.push_back(path::makeArcTo(p1, std::abs(arc.rx), std::abs(arc.ry),
-												rotationDegrees, std::abs(slice) > 180.f, slice > 0.f));
+												rotationDegrees, std::abs(slice) > 180.f,
+												slice > 0.f));
 	};
 
 	// Full turns need two ArcTos (SVG ArcTo cannot close a full ellipse alone).
@@ -1657,8 +1881,8 @@ bool fitCircle(const std::vector<glm::vec2>& pts, float maxRelativeError, glm::v
 	const double b2 = -(sumX2Y + sumY3);
 	const double b3 = -(sumX2 + sumY2);
 
-	const double det =
-		a11 * (a22 * a33 - a23 * a32) - a12 * (a21 * a33 - a23 * a31) + a13 * (a21 * a32 - a22 * a31);
+	const double det = a11 * (a22 * a33 - a23 * a32) - a12 * (a21 * a33 - a23 * a31) +
+					   a13 * (a21 * a32 - a22 * a31);
 	if (std::abs(det) < 1e-12) {
 		return false;
 	}
@@ -1748,7 +1972,7 @@ bool spanIsFacetedArc(const std::vector<glm::vec2>& pts, std::size_t i0, std::si
 	}
 
 	std::vector<glm::vec2> span(pts.begin() + static_cast<std::ptrdiff_t>(i0),
-							   pts.begin() + static_cast<std::ptrdiff_t>(i1) + 1);
+								pts.begin() + static_cast<std::ptrdiff_t>(i1) + 1);
 	if (!fitCircle(span, maxRelativeError, center, radius)) {
 		return false;
 	}
@@ -1999,7 +2223,8 @@ struct PathExportSeg {
 	path::ArcCenter arc;
 };
 
-/// Emit a contiguous run of straight segments and circular arcs as LINE / ARC / CIRCLE / bulge LWPOLYLINE.
+/// Emit a contiguous run of straight segments and circular arcs as LINE / ARC / CIRCLE / bulge
+/// LWPOLYLINE.
 void writeBulgeRun(DL_Dxf& dxf, DL_WriterA& dw, const DL_Attributes& attrib,
 				   const std::vector<PathExportSeg>& segs, bool closed) {
 	if (segs.empty()) {
@@ -2067,7 +2292,8 @@ void writeBulgeRun(DL_Dxf& dxf, DL_WriterA& dw, const DL_Attributes& attrib,
 	dxf.writePolylineEnd(dw);
 }
 
-/// Emit a contiguous chain of cubic Beziers as one exact clamped degree-3 SPLINE (or polyline if flattened).
+/// Emit a contiguous chain of cubic Beziers as one exact clamped degree-3 SPLINE (or polyline if
+/// flattened).
 void writeCubicRun(DL_Dxf& dxf, DL_WriterA& dw, const DL_Attributes& attrib,
 				   const std::vector<PathExportSeg>& segs, bool closed, const WriteFlags& flags) {
 	if (segs.empty()) {
@@ -2146,7 +2372,8 @@ void writeEllipticSeg(DL_Dxf& dxf, DL_WriterA& dw, const DL_Attributes& attrib,
 					  (s.arc.theta1 + s.arc.dTheta) * kRadToDeg);
 }
 
-/// Write a CPath preserving native DXF curves (LINE, ARC, CIRCLE, ELLIPSE, bulge LWPOLYLINE, SPLINE).
+/// Write a CPath preserving native DXF curves (LINE, ARC, CIRCLE, ELLIPSE, bulge LWPOLYLINE,
+/// SPLINE).
 void writePathEntity(DL_Dxf& dxf, DL_WriterA& dw, const ecs::CPath& path,
 					 const DL_Attributes& attrib, const WriteFlags& flags) {
 	struct Contour {
@@ -2327,7 +2554,8 @@ void writePathEntity(DL_Dxf& dxf, DL_WriterA& dw, const ecs::CPath& path,
 			continue;
 		}
 
-		// Mixed contour: rotate closed loops to a bucket boundary so runs do not split across the seam.
+		// Mixed contour: rotate closed loops to a bucket boundary so runs do not split across the
+		// seam.
 		if (contour.closed && segs.size() > 1 &&
 			bucketOf(segs.front().kind) == bucketOf(segs.back().kind)) {
 			const int seamBucket = bucketOf(segs.front().kind);
@@ -2536,6 +2764,10 @@ void flattenToParsed(const Document& doc, plot::ParsedPathDoc& out, float tolMm)
 		if (entity.strokeWidthMm > 0.f) {
 			dst.paths.pathStrokeWidths.back() = entity.strokeWidthMm;
 		}
+		if (!entity.dashPatternMm.empty()) {
+			dst.paths.pathDash.resize(dst.paths.paths.size());
+			dst.paths.pathDash.back() = entity.dashPatternMm;
+		}
 	};
 
 	for (const auto& layer : doc.layers) {
@@ -2619,6 +2851,10 @@ void joinConnectedPaths(Document& doc, float tolMm) {
 			std::vector<glm::vec2> pts;
 			glm::vec4 color{0.f, 0.f, 0.f, 1.f};
 			std::string name;
+			float strokeWidthMm = 0.f;
+			bool fromDimension = false;
+			std::string linetype;
+			std::vector<float> dashPatternMm;
 		};
 		std::vector<Open> open;
 		std::vector<Entity> keep;
@@ -2639,6 +2875,10 @@ void joinConnectedPaths(Document& doc, float tolMm) {
 			o.pts = std::move(pts);
 			o.color = entity.color;
 			o.name = entity.layer;
+			o.strokeWidthMm = entity.strokeWidthMm;
+			o.fromDimension = entity.fromDimension;
+			o.linetype = entity.linetype;
+			o.dashPatternMm = entity.dashPatternMm;
 			open.push_back(std::move(o));
 		}
 
@@ -2659,6 +2899,9 @@ void joinConnectedPaths(Document& doc, float tolMm) {
 						continue;
 					}
 					auto& cand = open[j];
+					if (cur.dashPatternMm != cand.dashPatternMm) {
+						continue;
+					}
 					if (glm::distance(cur.pts.back(), cand.pts.front()) <= tol) {
 						cur.pts.insert(cur.pts.end(), cand.pts.begin() + 1, cand.pts.end());
 					} else if (glm::distance(cur.pts.back(), cand.pts.back()) <= tol) {
@@ -2687,6 +2930,10 @@ void joinConnectedPaths(Document& doc, float tolMm) {
 			Entity e = makePolylineEntity(piece.pts);
 			e.color = piece.color;
 			e.layer = piece.name;
+			e.strokeWidthMm = piece.strokeWidthMm;
+			e.fromDimension = piece.fromDimension;
+			e.linetype = std::move(piece.linetype);
+			e.dashPatternMm = std::move(piece.dashPatternMm);
 			keep.push_back(std::move(e));
 		}
 		layer.entities = std::move(keep);
@@ -2811,6 +3058,9 @@ void scaleUniform(Document& doc, float scale) {
 			case Entity::Kind::Ray:
 				entity.xlineOrigin *= scale;
 				break;
+			}
+			for (float& d : entity.dashPatternMm) {
+				d *= std::abs(scale);
 			}
 		}
 	}
@@ -3010,12 +3260,16 @@ CurvePromotionResult promoteCurves(Document& doc, const CurvePromotionSettings& 
 					const bool filled = entity.filled;
 					const float width = entity.strokeWidthMm;
 					const bool dim = entity.fromDimension;
+					const std::string lt = entity.linetype;
+					const std::vector<float> dash = entity.dashPatternMm;
 					entity = makeCircleEntity(center, radius);
 					entity.color = color;
 					entity.layer = layerName;
 					entity.filled = filled;
 					entity.strokeWidthMm = width;
 					entity.fromDimension = dim;
+					entity.linetype = lt;
+					entity.dashPatternMm = dash;
 					++result.circlesPromoted;
 					continue;
 				}
@@ -3032,12 +3286,16 @@ CurvePromotionResult promoteCurves(Document& doc, const CurvePromotionSettings& 
 					const bool filled = entity.filled;
 					const float width = entity.strokeWidthMm;
 					const bool dim = entity.fromDimension;
+					const std::string lt = entity.linetype;
+					const std::vector<float> dash = entity.dashPatternMm;
 					entity = makeArcEntity(center, radius, startDeg, startDeg + sweepDeg);
 					entity.color = color;
 					entity.layer = layerName;
 					entity.filled = filled;
 					entity.strokeWidthMm = width;
 					entity.fromDimension = dim;
+					entity.linetype = lt;
+					entity.dashPatternMm = dash;
 					++result.arcsPromoted;
 					continue;
 				}
@@ -3080,6 +3338,9 @@ Document documentFromParsed(const plot::ParsedPathDoc& parsed) {
 			e.color = (i < src.paths.pathColors.size()) ? src.paths.pathColors[i] : layer.color;
 			e.filled = src.paths.isFilled(i);
 			e.strokeWidthMm = src.paths.strokeWidth(i, 0.f);
+			if (src.paths.isDashed(i)) {
+				e.dashPatternMm = src.paths.pathDash[i];
+			}
 			layer.entities.push_back(std::move(e));
 		}
 		for (const auto& text : src.texts.items) {
@@ -3129,10 +3390,72 @@ bool save(const Document& doc, const std::string& path, const SaveSettings& sett
 	dw->sectionTables();
 	dxf.writeVPort(*dw);
 
-	dw->table("LTYPE", 3);
+	struct CustomLinetype {
+		std::string name;
+		std::vector<double> elements;
+		double totalLen = 0.0;
+	};
+	std::vector<CustomLinetype> customLtypes;
+	std::map<std::string, std::string> patternKeyToName;
+	auto assignLinetype = [&](const Entity& entity) -> std::string {
+		if (entity.dashPatternMm.empty()) {
+			return "BYLAYER";
+		}
+		double totalLen = 0.0;
+		std::vector<double> elems = svgDashToDxfElements(entity.dashPatternMm, totalLen);
+		if (elems.empty()) {
+			return "BYLAYER";
+		}
+		std::ostringstream key;
+		key.setf(std::ios::fixed);
+		key.precision(3);
+		for (double v : elems) {
+			key << v << ',';
+		}
+		const std::string ks = key.str();
+		const auto it = patternKeyToName.find(ks);
+		if (it != patternKeyToName.end()) {
+			return it->second;
+		}
+		std::string name = upperAscii(entity.linetype);
+		auto nameInUse = [&](const std::string& candidate) {
+			if (candidate.empty() || candidate == "BYLAYER" || candidate == "BYBLOCK" ||
+				candidate == "CONTINUOUS") {
+				return true;
+			}
+			for (const auto& existing : customLtypes) {
+				if (existing.name == candidate) {
+					return true;
+				}
+			}
+			return false;
+		};
+		if (nameInUse(name)) {
+			name = "RIG_DASH_" + std::to_string(customLtypes.size() + 1);
+		}
+		CustomLinetype lt;
+		lt.name = name;
+		lt.elements = std::move(elems);
+		lt.totalLen = totalLen;
+		customLtypes.push_back(std::move(lt));
+		patternKeyToName[ks] = name;
+		return name;
+	};
+	for (const auto& layer : prepared.layers) {
+		for (const auto& entity : layer.entities) {
+			(void)assignLinetype(entity);
+		}
+	}
+
+	dw->table("LTYPE", 3 + static_cast<int>(customLtypes.size()));
 	dxf.writeLinetype(*dw, DL_LinetypeData("BYBLOCK", "", 0, 0, 0.0));
 	dxf.writeLinetype(*dw, DL_LinetypeData("BYLAYER", "", 0, 0, 0.0));
 	dxf.writeLinetype(*dw, DL_LinetypeData("CONTINUOUS", "Solid line", 0, 0, 0.0));
+	for (auto& lt : customLtypes) {
+		dxf.writeLinetype(*dw, DL_LinetypeData(lt.name, "Dashed", 0,
+											   static_cast<int>(lt.elements.size()), lt.totalLen,
+											   lt.elements.data()));
+	}
 	dw->tableEnd();
 
 	int layerCount = 1;
@@ -3198,8 +3521,9 @@ bool save(const Document& doc, const std::string& path, const SaveSettings& sett
 			if (entity.strokeWidthMm > 0.f) {
 				width = std::max(1, static_cast<int>(std::lround(entity.strokeWidthMm * 100.f)));
 			}
+			const std::string ltName = assignLinetype(entity);
 			const DL_Attributes attrib(layer.name.empty() ? "0" : layer.name, DL_Codes::bylayer,
-									   width, "BYLAYER", 1.0);
+									   width, ltName, 1.0);
 			writeEntity(dxf, *dw, entity, attrib, images, writeFlags);
 		}
 	}

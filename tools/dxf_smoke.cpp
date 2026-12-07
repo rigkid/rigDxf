@@ -167,9 +167,9 @@ int main() {
 			const float t = static_cast<float>(i) / static_cast<float>(kSteps);
 			const float a = -1.57079632679f + t * 1.57079632679f; // -90 deg to 0 deg
 			e.path.commands.push_back({rigkit::ecs::CPath::Cmd::LineTo,
-									  {10.f + kR * std::cos(a), kR + kR * std::sin(a)},
-									  {},
-									  {}});
+									   {10.f + kR * std::cos(a), kR + kR * std::sin(a)},
+									   {},
+									   {}});
 		}
 		e.path.commands.push_back({rigkit::ecs::CPath::Cmd::LineTo, {12.f, 20.f}, {}, {}});
 		layer.entities.push_back(std::move(e));
@@ -252,14 +252,17 @@ int main() {
 		rigkit::dxf::Entity e;
 		e.kind = rigkit::dxf::Entity::Kind::Path;
 		const glm::vec2 off{5000.f, 3000.f};
-		e.path.commands.push_back({rigkit::ecs::CPath::Cmd::MoveTo, off + glm::vec2{0.f, 0.f}, {}, {}});
+		e.path.commands.push_back(
+			{rigkit::ecs::CPath::Cmd::MoveTo, off + glm::vec2{0.f, 0.f}, {}, {}});
 		// Collinear cluster on a long straight edge.
 		for (int i = 1; i <= 5; ++i) {
-			e.path.commands.push_back(
-				{rigkit::ecs::CPath::Cmd::LineTo,
-				 off + glm::vec2{20.f + static_cast<float>(i) * 0.2f, 0.f}, {}, {}});
+			e.path.commands.push_back({rigkit::ecs::CPath::Cmd::LineTo,
+									   off + glm::vec2{20.f + static_cast<float>(i) * 0.2f, 0.f},
+									   {},
+									   {}});
 		}
-		e.path.commands.push_back({rigkit::ecs::CPath::Cmd::LineTo, off + glm::vec2{50.f, 0.f}, {}, {}});
+		e.path.commands.push_back(
+			{rigkit::ecs::CPath::Cmd::LineTo, off + glm::vec2{50.f, 0.f}, {}, {}});
 		// Non-circular (elliptical) 30-step corner.
 		constexpr int kSteps = 30;
 		for (int i = 1; i <= kSteps; ++i) {
@@ -267,9 +270,12 @@ int main() {
 			const float a = -1.57079632679f + t * 1.57079632679f;
 			e.path.commands.push_back(
 				{rigkit::ecs::CPath::Cmd::LineTo,
-				 off + glm::vec2{50.f + 12.f * std::cos(a), 6.f + 6.f * std::sin(a)}, {}, {}});
+				 off + glm::vec2{50.f + 12.f * std::cos(a), 6.f + 6.f * std::sin(a)},
+				 {},
+				 {}});
 		}
-		e.path.commands.push_back({rigkit::ecs::CPath::Cmd::LineTo, off + glm::vec2{62.f, 40.f}, {}, {}});
+		e.path.commands.push_back(
+			{rigkit::ecs::CPath::Cmd::LineTo, off + glm::vec2{62.f, 40.f}, {}, {}});
 		const size_t beforeCmds = e.path.commands.size();
 		layer.entities.push_back(std::move(e));
 		curveDoc.layers.push_back(std::move(layer));
@@ -299,16 +305,21 @@ int main() {
 		rigkit::dxf::Entity e;
 		e.kind = rigkit::dxf::Entity::Kind::Path;
 		const glm::vec2 off{8000.f, -6000.f};
-		e.path.commands.push_back({rigkit::ecs::CPath::Cmd::MoveTo, off + glm::vec2{0.f, 0.f}, {}, {}});
-		e.path.commands.push_back({rigkit::ecs::CPath::Cmd::LineTo, off + glm::vec2{20.f, 0.f}, {}, {}});
+		e.path.commands.push_back(
+			{rigkit::ecs::CPath::Cmd::MoveTo, off + glm::vec2{0.f, 0.f}, {}, {}});
+		e.path.commands.push_back(
+			{rigkit::ecs::CPath::Cmd::LineTo, off + glm::vec2{20.f, 0.f}, {}, {}});
 		for (int i = 1; i <= 16; ++i) {
 			const float t = static_cast<float>(i) / 16.f;
 			const float a = -1.57079632679f + t * 1.57079632679f;
 			e.path.commands.push_back(
 				{rigkit::ecs::CPath::Cmd::LineTo,
-				 off + glm::vec2{20.f + 3.f * std::cos(a), 3.f + 3.f * std::sin(a)}, {}, {}});
+				 off + glm::vec2{20.f + 3.f * std::cos(a), 3.f + 3.f * std::sin(a)},
+				 {},
+				 {}});
 		}
-		e.path.commands.push_back({rigkit::ecs::CPath::Cmd::LineTo, off + glm::vec2{23.f, 25.f}, {}, {}});
+		e.path.commands.push_back(
+			{rigkit::ecs::CPath::Cmd::LineTo, off + glm::vec2{23.f, 25.f}, {}, {}});
 		layer.entities.push_back(std::move(e));
 		farDoc.layers.push_back(std::move(layer));
 		rigkit::dxf::CurvePromotionSettings p;
@@ -480,11 +491,11 @@ int main() {
 		std::printf("dxf_smoke export-curves arcs=%d splines=%d circles=%d\n", arcsOut, splinesOut,
 					circlesOut);
 		if (arcsOut < 1 || splinesOut < 1 || circlesOut < 1) {
-			std::printf("dxf_smoke FAIL CPath curves were flattened instead of exported natively\n");
+			std::printf(
+				"dxf_smoke FAIL CPath curves were flattened instead of exported natively\n");
 			return 1;
 		}
 	}
-
 
 	{
 		const char* thumbPath = "dxf_smoke_thumb.dxf";
@@ -495,8 +506,7 @@ int main() {
 		int tw = 0;
 		int th = 0;
 		std::vector<std::uint8_t> pixels;
-		const bool okThumb =
-			rigkit::dxf::rasterizeFileThumbnail(thumbPath, 80, tw, th, pixels);
+		const bool okThumb = rigkit::dxf::rasterizeFileThumbnail(thumbPath, 80, tw, th, pixels);
 		std::remove(thumbPath);
 		if (!okThumb || tw < 1 || th < 1) {
 			std::printf("dxf_smoke FAIL thumb raster\n");
@@ -513,6 +523,99 @@ int main() {
 			return 1;
 		}
 		std::printf("dxf_smoke thumb ok %dx%d ink=%zu\n", tw, th, ink);
+	}
+
+	// Linetype / dash import (LTYPE table, BYLAYER, per-entity override, LTSCALE)
+	// and round-trip save -> reload.
+	{
+		const char* ltInPath = "dxf_smoke_linetype.dxf";
+		const char* ltOutPath = "dxf_smoke_linetype_out.dxf";
+		{
+			std::ofstream f(ltInPath);
+			f << "0\nSECTION\n2\nHEADER\n9\n$LTSCALE\n40\n2.0\n0\nENDSEC\n"
+				 "0\nSECTION\n2\nTABLES\n"
+				 "0\nTABLE\n2\nLTYPE\n70\n3\n"
+				 "0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid\n72\n65\n73\n0\n40\n0.0\n"
+				 "0\nLTYPE\n2\nDASHED\n70\n0\n3\nDashed\n72\n65\n73\n2\n40\n9.0\n"
+				 "49\n6.0\n74\n0\n49\n-3.0\n74\n0\n"
+				 "0\nLTYPE\n2\nDASHDOT\n70\n0\n3\nDash dot\n72\n65\n73\n4\n40\n12.0\n"
+				 "49\n6.0\n74\n0\n49\n-3.0\n74\n0\n49\n0.0\n74\n0\n49\n-3.0\n74\n0\n"
+				 "0\nENDTAB\n"
+				 "0\nTABLE\n2\nLAYER\n70\n2\n"
+				 "0\nLAYER\n2\nDashedLayer\n70\n0\n62\n1\n6\nDASHED\n"
+				 "0\nLAYER\n2\nSolidLayer\n70\n0\n62\n7\n6\nCONTINUOUS\n"
+				 "0\nENDTAB\n0\nENDSEC\n"
+				 "0\nSECTION\n2\nENTITIES\n"
+				 // Entity 1: BYLAYER on DashedLayer -> DASHED * $LTSCALE(2) = [12, 6]
+				 "0\nLINE\n8\nDashedLayer\n10\n0.0\n20\n0.0\n11\n100.0\n21\n0.0\n"
+				 // Entity 2: explicit DASHDOT with entity LTSCALE 0.5 -> $LTSCALE(2)*0.5 = 1.0 ->
+				 // [6, 3, dot, 3]
+				 "0\nLINE\n8\nSolidLayer\n6\nDASHDOT\n48\n0.5\n10\n0.0\n20\n20.0\n11\n100."
+				 "0\n21\n20.0\n"
+				 // Entity 3: solid CONTINUOUS on SolidLayer
+				 "0\nLINE\n8\nSolidLayer\n10\n0.0\n20\n40.0\n11\n100.0\n21\n40.0\n"
+				 "0\nENDSEC\n0\nEOF\n";
+		}
+
+		rigkit::dxf::Document ltDoc;
+		const bool okLoad = rigkit::dxf::loadFile(ltInPath, ltDoc);
+		std::remove(ltInPath);
+		if (!okLoad || ltDoc.empty()) {
+			std::printf("dxf_smoke FAIL load linetype fixture\n");
+			return 1;
+		}
+		rigkit::plot::ParsedPathDoc ltParsed;
+		rigkit::dxf::flattenToParsed(ltDoc, ltParsed);
+		int dashedFound = 0;
+		int solidFound = 0;
+		bool gotByLayer12_6 = false;
+		bool gotDashDot4 = false;
+		for (const auto& lyr : ltParsed.layers) {
+			for (size_t i = 0; i < lyr.paths.paths.size(); ++i) {
+				if (lyr.paths.isDashed(i)) {
+					++dashedFound;
+					const auto& d = lyr.paths.pathDash[i];
+					if (d.size() == 2 && std::fabs(d[0] - 12.f) < 0.1f &&
+						std::fabs(d[1] - 6.f) < 0.1f) {
+						gotByLayer12_6 = true;
+					}
+					if (d.size() == 4 && std::fabs(d[0] - 6.f) < 0.1f &&
+						std::fabs(d[1] - 3.f) < 0.1f) {
+						gotDashDot4 = true;
+					}
+				} else {
+					++solidFound;
+				}
+			}
+		}
+		if (dashedFound != 2 || solidFound != 1 || !gotByLayer12_6 || !gotDashDot4) {
+			std::printf("dxf_smoke FAIL linetype parse dashed=%d solid=%d byl=%d dd=%d\n",
+						dashedFound, solidFound, gotByLayer12_6 ? 1 : 0, gotDashDot4 ? 1 : 0);
+			return 1;
+		}
+
+		const rigkit::dxf::Document exported = rigkit::dxf::documentFromParsed(ltParsed);
+		rigkit::dxf::SaveSettings ltSave;
+		if (!rigkit::dxf::save(exported, ltOutPath, ltSave)) {
+			std::printf("dxf_smoke FAIL save linetype roundtrip\n");
+			return 1;
+		}
+		rigkit::plot::ParsedPathDoc reloaded;
+		const bool okRt = rigkit::dxf::loadFile(ltOutPath, reloaded);
+		std::remove(ltOutPath);
+		int rtDashed = 0;
+		for (const auto& lyr : reloaded.layers) {
+			for (size_t i = 0; i < lyr.paths.paths.size(); ++i) {
+				if (lyr.paths.isDashed(i)) {
+					++rtDashed;
+				}
+			}
+		}
+		if (!okRt || rtDashed != 2) {
+			std::printf("dxf_smoke FAIL linetype roundtrip dashed=%d\n", rtDashed);
+			return 1;
+		}
+		std::printf("dxf_smoke linetype ok dashed=%d roundtrip=%d\n", dashedFound, rtDashed);
 	}
 
 	return 0;
