@@ -4,7 +4,6 @@
 #include "core/RigKitEngine.h"
 #include "core/pack/MPack.h"
 #include "core/util/AppPaths.h"
-#include "packs/rigArtboards/src/rigArtboards.h"
 #include "packs/rigColorspace/src/rigColorspace.h"
 #include "packs/rigComponent/src/rigComponent.h"
 #include "packs/rigCompositor/src/rigCompositor.h"
@@ -12,7 +11,7 @@
 #include "packs/rigImGui/src/rigImGui.h"
 #include "packs/rigImage/src/rigImage.h"
 #include "packs/rigPlotComponent/src/CImportOptions.h"
-#include "packs/rigPlotComponent/src/CPathEditSelection.h"
+#include "packs/rigVectorEditor/src/CPathEditSelection.h"
 #include "packs/rigPlotComponent/src/rigPlotComponent.h"
 #include "packs/rigPlotter/src/VectorDoc.h"
 #include "packs/rigPlotter/src/rigPlotter.h"
@@ -87,7 +86,6 @@ void DxfHeroApp::setup() {
 	packs->registerPack<rigkit::rigSvg>();
 	packs->registerPack<rigkit::rigDxf>();
 	packs->registerPack<rigkit::rigVectorEditor>();
-	packs->registerPack<rigkit::rigArtboards>();
 	packs->registerPack<rigkit::rigImage>();
 	packs->registerPack<rigkit::rigPlotter>();
 	packs->registerPack<rigkit::rigImGui>();

@@ -11,6 +11,11 @@
       "name": "rigPlotComponent",
       "url": "https://github.com/rigkid/rigPlotComponent.git",
       "ref": "main"
+    },
+    {
+      "name": "rigVectorEditor",
+      "url": "https://github.com/rigkid/rigVectorEditor.git",
+      "ref": "main"
     }
   ],
   "include_paths": [
