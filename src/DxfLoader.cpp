@@ -202,7 +202,7 @@ bool sweepIsFullTurn(float startDegrees, float endDegrees) {
 std::vector<std::vector<glm::vec2>> contoursOfEntity(const Entity& entity, float tolMm) {
 	switch (entity.kind) {
 	case Entity::Kind::Path:
-		return plot::flattenPathContours(entity.path, tolMm);
+		return path::flattenPathContours(entity.path, tolMm);
 	case Entity::Kind::Arc: {
 		auto pts = arcPolyline(entity.arc, entity.rotationDegrees, tolMm);
 		if (pts.size() < 2) {
@@ -2750,7 +2750,7 @@ void flattenToParsed(const Document& doc, plot::ParsedPathDoc& out, float tolMm)
 		if (path.commands.size() < 2) {
 			return;
 		}
-		for (const auto& contour : plot::flattenPathContours(path, tolMm)) {
+		for (const auto& contour : path::flattenPathContours(path, tolMm)) {
 			for (const auto& p : contour) {
 				bounds.add(p);
 			}

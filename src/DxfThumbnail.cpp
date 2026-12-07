@@ -114,11 +114,11 @@ glm::vec4 fillColor(const plot::PathSourceLayer& layer, const ecs::CPaths& bag, 
 }
 
 void paintPath(Tile& tile, const plot::PathSourceLayer& layer, const ecs::CPaths& bag, size_t i) {
-	const auto contours = plot::flattenPathContours(bag.paths[i], 0.35f);
+	const auto contours = path::flattenPathContours(bag.paths[i], 0.35f);
 	if (contours.empty()) {
 		return;
 	}
-	const plot::PathBounds b = plot::boundsOfPath(bag.paths[i], 0.35f);
+	const path::PathBounds b = path::boundsOfPath(bag.paths[i], 0.35f);
 	if (b.empty) {
 		return;
 	}
@@ -167,7 +167,7 @@ bool measureDoc(const plot::ParsedPathDoc& doc, float& x0, float& y0, float& w, 
 	};
 	for (const auto& layer : doc.layers) {
 		for (const auto& p : layer.paths.paths) {
-			const plot::PathBounds b = plot::boundsOfPath(p, 0.5f);
+			const path::PathBounds b = path::boundsOfPath(p, 0.5f);
 			if (b.empty) {
 				continue;
 			}
