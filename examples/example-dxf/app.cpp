@@ -5,6 +5,7 @@
 #include "core/pack/MPack.h"
 #include "core/util/AppPaths.h"
 #include "packs/rigColorspace/src/rigColorspace.h"
+#include "packs/rigComponent/src/CSpatialFrame.h"
 #include "packs/rigComponent/src/rigComponent.h"
 #include "packs/rigCompositor/src/rigCompositor.h"
 #include "packs/rigDxf/src/rigDxf.h"
@@ -108,9 +109,11 @@ void DxfHeroApp::setup() {
 	}
 
 	auto& doc = m_plotter->doc();
+	if (doc.docEntity() != entt::null) {
+		doc.ecs().registry().emplace_or_replace<rigkit::ecs::CSpatialFrame>(
+			doc.docEntity(), rigkit::ecs::CSpatialFrame::native2D("mm"));
+	}
 	auto& opts = doc.importOptions();
-	opts.svgFlipY = false;
-	opts.dxfFlipY = true;
 	opts.dxfOriginToPage = true;
 	opts.dxfJoinConnected = true;
 	opts.dxfPromoteFacetedCircles = true;

@@ -29,7 +29,7 @@ void registerPlotFormats(MEcs& ecs) {
 		filter.dimensions = ctx.options.dxfImportDimensions;
 		filter.dimensionsOwnLayer = ctx.options.dxfDimensionsOwnLayer;
 		applyImportFilter(doc, filter);
-		if (ctx.options.dxfFlipY) {
+		if (!ctx.spatialFrame.screenYUp()) {
 			flipY(doc);
 		}
 		{
@@ -71,7 +71,7 @@ void registerPlotFormats(MEcs& ecs) {
 		saveOpts.scale = opts.dxfExportScale > 1e-5f ? opts.dxfExportScale : 1.f;
 		saveOpts.promoteFacetedCircles = opts.dxfExportPromoteCircles;
 		saveOpts.promoteFacetedArcs = opts.dxfExportPromoteArcs;
-		saveOpts.mirrorY = opts.dxfFlipY;
+		saveOpts.mirrorY = !ctx.spatialFrame.screenYUp();
 		if (!save(doc, path, saveOpts)) {
 			spdlog::error("[rigDxf] DXF export failed '{}'", path);
 			return false;
