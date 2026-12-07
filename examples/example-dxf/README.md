@@ -12,6 +12,6 @@ cmake --build build --target example-dxf
 ./build/bin/example-dxf
 ```
 
-Loads the **Vector** workspace so the Document artboard owns the center. Drop a `.dxf` onto the window to open it as the document (or **File > Open...** / **Import DXF...**). Join + promote runs on import by default. **A** Direct Select shows anchors; **V** Object Select. Sidebar **Join + Promote** reloads the document's `sourcePath`, stitches LINE chains, and recovers faceted circles/arcs in one pass. **File > Export DXF...** writes the artboard paths.
+Loads the **Vector** workspace so the document tab owns the center. Drop a `.dxf` onto the window or use **File > Open...** / **Import DXF...** to adjust DXF import options before loading. **Pathfinder > Join + Promote** stitches connected open paths and promotes faceted circles/arcs on the artboard (undoable). **A** Direct Select shows anchors; **V** Object Select; **View > Fit View** (`Ctrl+0`) refits the page. **File > Export DXF...** writes the artboard paths.
 
 Coverage: [DXF coverage](../../docs/dxf-coverage.md).
