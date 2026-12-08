@@ -5,7 +5,7 @@
 #include "core/U_core.h"
 
 namespace rigkit {
-class IMui;
+class Mui;
 class rigPlotter;
 class rigVectorUi;
 } // namespace rigkit
@@ -20,7 +20,7 @@ class DxfHeroApp : public rigkit::IApp {
 	void openDxf(const std::string& path);
 
   private:
-	rigkit::IMui* m_mui = nullptr;
+	rigkit::Mui* m_mui = nullptr;
 	std::shared_ptr<rigkit::rigPlotter> m_plotter;
 	std::shared_ptr<rigkit::rigVectorUi> m_vectorUi;
 };

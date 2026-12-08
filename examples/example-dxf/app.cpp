@@ -1,6 +1,5 @@
 #include "app.h"
 
-#include "core/IMui.h"
 #include "core/RigKitEngine.h"
 #include "core/pack/MPack.h"
 #include "core/util/AppPaths.h"
@@ -9,16 +8,17 @@
 #include "packs/rigComponent/src/rigComponent.h"
 #include "packs/rigCompositor/src/rigCompositor.h"
 #include "packs/rigDxf/src/rigDxf.h"
+#include "packs/rigImGui/src/Mui.h"
 #include "packs/rigImGui/src/rigImGui.h"
 #include "packs/rigImage/src/rigImage.h"
 #include "packs/rigPlotComponent/src/CImportOptions.h"
-#include "packs/rigVectorEditor/src/CPathEditSelection.h"
 #include "packs/rigPlotComponent/src/rigPlotComponent.h"
 #include "packs/rigPlotter/src/VectorDoc.h"
 #include "packs/rigPlotter/src/rigPlotter.h"
 #include "packs/rigProject/src/rigProject.h"
 #include "packs/rigSvg/src/rigSvg.h"
 #include "packs/rigSystems/src/rigSystems.h"
+#include "packs/rigVectorEditor/src/CPathEditSelection.h"
 #include "packs/rigVectorEditor/src/rigVectorEditor.h"
 #include "packs/rigVectorUi/src/VectorDocumentCommands.h"
 #include "packs/rigVectorUi/src/rigVectorUi.h"
@@ -63,8 +63,12 @@ void DxfHeroApp::openDxf(const std::string& path) {
 	auto& doc = m_plotter->doc();
 	doc.pathEdit().tool = rigkit::ecs::PathEditTool::DirectSelect;
 	doc.bumpViewEpoch();
-	if (auto* ui = m_engine ? m_engine->getUiManager() : nullptr) {
-		ui->noteRecentFile(path);
+	if (m_mui) {
+		m_mui->noteRecentFile(path);
+	} else if (m_engine) {
+		if (auto* shell = rigkit::guiShell(*m_engine)) {
+			shell->commands().noteRecentFile(path);
+		}
 	}
 	spdlog::info("dxf - imported {} layers={}", sourceFileName(doc), doc.layerEntities().size());
 }
