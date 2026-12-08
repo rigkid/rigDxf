@@ -56,7 +56,6 @@ target_include_directories(${PACK_NAME} PRIVATE
 )
 # File-browser Icons decoder is ImGui chrome only; keep IO pack linkable without UI.
 if(TARGET rigImGui)
-	target_compile_definitions(${PACK_NAME} PRIVATE RIGDXF_HAS_RIGIMGUI=1)
 	target_link_libraries(${PACK_NAME} PRIVATE rigImGui)
 endif()
 

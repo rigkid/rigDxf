@@ -7,7 +7,7 @@
 
 #include <spdlog/spdlog.h>
 
-#if defined(RIGDXF_HAS_RIGIMGUI)
+#if defined(RIGKIT_HAS_RIGIMGUI)
 #include "rigImGui.h"
 #endif
 
@@ -37,7 +37,7 @@ void rigDxf::onUiAttached() {
 }
 
 void rigDxf::registerFileThumbnails() {
-#if defined(RIGDXF_HAS_RIGIMGUI)
+#if defined(RIGKIT_HAS_RIGIMGUI)
 	auto* engine = getEngine();
 	if (!engine) {
 		return;
