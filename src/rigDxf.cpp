@@ -42,7 +42,7 @@ void rigDxf::registerFileThumbnails() {
 	if (!engine) {
 		return;
 	}
-	Mui* mui = authorMui(*engine);
+	Mui* mui = rigImGui::mui(engine);
 	if (!mui) {
 		return;
 	}

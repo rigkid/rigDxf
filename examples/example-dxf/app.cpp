@@ -98,7 +98,7 @@ void DxfHeroApp::setup() {
 	packs->initAll();
 	packs->setupAll();
 
-	m_mui = m_engine ? rigkit::authorMui(*m_engine) : nullptr;
+	m_mui = rigkit::rigImGui::mui(m_engine);
 	m_plotter = packs->getPack<rigkit::rigPlotter>();
 	m_vectorUi = packs->getPack<rigkit::rigVectorUi>();
 	if (!m_plotter) {
