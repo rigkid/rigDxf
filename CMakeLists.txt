@@ -28,11 +28,17 @@ endif()
 add_library(${PACK_NAME} STATIC
 	src/rigDxf.cpp
 	src/rigDxf.h
+	src/DxfAdapter.cpp
 	src/DxfDocument.h
+	src/DxfDocumentOps.cpp
+	src/DxfEntityGeom.cpp
+	src/DxfInternal.h
 	src/DxfLoader.cpp
 	src/DxfLoader.h
+	src/DxfPathPromote.cpp
 	src/DxfThumbnail.cpp
 	src/DxfThumbnail.h
+	src/DxfWriter.cpp
 	src/PlotDxfFormats.cpp
 	src/PlotDxfFormats.h
 )
