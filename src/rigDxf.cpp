@@ -46,10 +46,10 @@ void rigDxf::registerFileThumbnails() {
 	if (!mui) {
 		return;
 	}
-	mui->registerFileThumbnailDecoder(".dxf", [](const std::string& path, int maxEdge,
-												 Mui::FileThumbnailPixels& out) {
-		return dxf::rasterizeFileThumbnail(path, maxEdge, out.w, out.h, out.rgba);
-	});
+	mui->registerFileThumbnailDecoder(
+		".dxf", [](const std::string& path, int maxEdge, Mui::FileThumbnailPixels& out) {
+			return dxf::rasterizeFileThumbnail(path, maxEdge, out.w, out.h, out.rgba);
+		});
 #endif
 }
 

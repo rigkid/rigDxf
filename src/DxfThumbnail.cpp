@@ -132,7 +132,8 @@ void paintPath(Tile& tile, const plot::PathSourceLayer& layer, const ecs::CPaths
 	const bool stroked = bag.isStroked(i);
 	const float authored = bag.strokeWidth(i, 0.f);
 	// Zero DXF lineweight still needs a visible icon stroke.
-	const float halfDoc = (authored > 1e-4f) ? (authored * 0.5f) : (0.5f / std::max(tile.scale, 1e-6f));
+	const float halfDoc =
+		(authored > 1e-4f) ? (authored * 0.5f) : (0.5f / std::max(tile.scale, 1e-6f));
 	for (int y = minY; y <= maxY; ++y) {
 		for (int x = minX; x <= maxX; ++x) {
 			const float px = (static_cast<float>(x) + 0.5f - tile.ox) / tile.scale;

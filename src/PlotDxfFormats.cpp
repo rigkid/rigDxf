@@ -61,8 +61,7 @@ void registerPlotFormats(MEcs& ecs) {
 		Document doc = documentFromParsed(parsed);
 		const auto& opts = ctx.options;
 		SaveSettings saveOpts;
-		saveOpts.version =
-			opts.dxfExportVersion == 0 ? DxfAcadVersion::R12 : DxfAcadVersion::R2000;
+		saveOpts.version = opts.dxfExportVersion == 0 ? DxfAcadVersion::R12 : DxfAcadVersion::R2000;
 		saveOpts.exportSplinesAsSplines = opts.dxfExportSplinesAsSplines;
 		saveOpts.exportCurvesAsPolylines = opts.dxfExportCurvesAsPolylines;
 		saveOpts.mergeEndpoints = opts.dxfExportMergeEndpoints;
