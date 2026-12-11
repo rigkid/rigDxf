@@ -12,6 +12,7 @@
 #include "packs/rigImGui/src/rigImGui.h"
 #include "packs/rigImage/src/rigImage.h"
 #include "packs/rigPlotComponent/src/CImportOptions.h"
+#include "packs/rigPlotComponent/src/CVectorDoc.h"
 #include "packs/rigPlotComponent/src/rigPlotComponent.h"
 #include "packs/rigPlotter/src/VectorDoc.h"
 #include "packs/rigPlotter/src/rigPlotter.h"
