@@ -127,6 +127,6 @@ void DxfHeroApp::setup() {
 	opts.dxfImportDimensions = true;
 	opts.dxfDimensionsOwnLayer = true;
 
-	const std::string path = AppPaths::joinPath(AppPaths::getDataDir(), "demo.dxf");
+	const std::string path = rigkit::appPaths::joinPath(rigkit::appPaths::getDataDir(), "demo.dxf");
 	openDxf(path);
 }
