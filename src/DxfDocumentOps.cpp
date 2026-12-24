@@ -139,7 +139,7 @@ void flattenToParsed(const Document& doc, plot::ParsedPathDoc& out, float tolMm)
 			}
 		}
 		dst.paths.paths.push_back(std::move(path));
-		dst.paths.pathColors.push_back(entity.color);
+		dst.paths.pathColors.push_back(ecs::CColor::fromRgba(entity.color));
 		dst.paths.pathFilled.push_back(entity.filled ? 1 : 0);
 		dst.paths.pathStroked.push_back(entity.filled ? 0 : 1);
 		// Always store a slot so later fallbacks do not become 1 mm.
@@ -163,7 +163,7 @@ void flattenToParsed(const Document& doc, plot::ParsedPathDoc& out, float tolMm)
 			if (entity.kind == Entity::Kind::Text) {
 				if (!entity.text.text.empty()) {
 					ecs::TextItem item = entity.text;
-					item.rgba = entity.color;
+					item.color = ecs::CColor::fromRgba(entity.color);
 					dst.texts.items.push_back(std::move(item));
 					bounds.add(entity.text.baseline);
 				}
@@ -527,7 +527,7 @@ Document documentFromParsed(const plot::ParsedPathDoc& parsed) {
 			e.kind = Entity::Kind::Path;
 			e.path = src.paths.paths[i];
 			e.layer = layer.name;
-			e.color = (i < src.paths.pathColors.size()) ? src.paths.pathColors[i] : layer.color;
+			e.color = src.paths.fillRgba(i, layer.color);
 			e.filled = src.paths.isFilled(i);
 			e.strokeWidthMm = src.paths.strokeWidth(i, 0.f);
 			if (src.paths.isDashed(i)) {
@@ -540,7 +540,7 @@ Document documentFromParsed(const plot::ParsedPathDoc& parsed) {
 			e.kind = Entity::Kind::Text;
 			e.text = text;
 			e.layer = layer.name;
-			e.color = text.rgba;
+			e.color = text.color.rgba;
 			layer.entities.push_back(std::move(e));
 		}
 		for (const auto& image : src.images) {

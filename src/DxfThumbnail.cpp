@@ -98,19 +98,13 @@ bool hitStroke(const std::vector<std::vector<glm::vec2>>& contours, float x, flo
 
 glm::vec4 strokeColor(const plot::PathSourceLayer& layer, const ecs::CPaths& bag, size_t i) {
 	if (i < bag.pathStrokeColors.size()) {
-		return bag.pathStrokeColors[i];
+		return bag.pathStrokeColors[i].rgba;
 	}
-	if (i < bag.pathColors.size()) {
-		return bag.pathColors[i];
-	}
-	return layer.layerColor;
+	return bag.fillRgba(i, layer.layerColor);
 }
 
 glm::vec4 fillColor(const plot::PathSourceLayer& layer, const ecs::CPaths& bag, size_t i) {
-	if (i < bag.pathColors.size()) {
-		return bag.pathColors[i];
-	}
-	return layer.layerColor;
+	return bag.fillRgba(i, layer.layerColor);
 }
 
 void paintPath(Tile& tile, const plot::PathSourceLayer& layer, const ecs::CPaths& bag, size_t i) {

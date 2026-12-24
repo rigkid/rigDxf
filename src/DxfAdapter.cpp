@@ -636,7 +636,7 @@ class RigDxfAdapter : public DL_CreationAdapter {
 			e.fromDimension = true;
 		}
 		if (e.kind == Entity::Kind::Text) {
-			e.text.rgba = e.color;
+			e.text.color = ecs::CColor::fromRgba(e.color);
 		}
 		pushToTarget(std::move(e));
 	}
@@ -709,7 +709,7 @@ class RigDxfAdapter : public DL_CreationAdapter {
 				Entity e = src;
 				e.fromDimension = true;
 				if (e.kind == Entity::Kind::Text) {
-					e.text.rgba = e.color;
+					e.text.color = ecs::CColor::fromRgba(e.color);
 				}
 				pushToTarget(std::move(e));
 				m_flushedDimGeometry = true;
